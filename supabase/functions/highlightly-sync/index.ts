@@ -199,7 +199,7 @@ async function syncMatchIds(value: unknown, includeBoxScoreValue: unknown) {
     }
 
     const dbMatch = await upsertMatchSummary(detail);
-    await upsertTeamStatistics(dbMatch.id, detail.statistics);
+    await upsertTeamStatistics(dbMatch.id, detail.statistics, detail);
     await upsertEvents(dbMatch.id, detail.events);
 
     let playerCount = 0;
@@ -307,7 +307,17 @@ async function upsertPlayer(player: JsonObject) {
   return data.id as string;
 }
 
-async function upsertTeamStatistics(matchId: string, value: unknown) {
+async function upsertTeamStatistics(
+  matchId: string,
+  value: unknown,
+  match: JsonObject,
+) {
+  const state = asObject(match.state);
+  const score = parseScore(asObject(state.score).current);
+  const scoreAvailable = score !== null &&
+    ["live", "finished"].includes(matchStatus(state.description));
+  const homeExternalId = numberOrNull(asObject(match.homeTeam).id);
+  const awayExternalId = numberOrNull(asObject(match.awayTeam).id);
   const rows = [];
   for (const entryValue of array(value)) {
     const entry = asObject(entryValue);
@@ -321,14 +331,32 @@ async function upsertTeamStatistics(matchId: string, value: unknown) {
       const label = stringOr(statistic.displayName, "");
       if (label) rawStats[label] = statistic.value ?? null;
     }
+    const rawPossession = statNumber(rawStats, ["possession", "possession %"]);
+    const shotsOnTarget = statNumber(rawStats, ["shots on target"]);
+    const shotsOffTarget = statNumber(rawStats, ["shots off target"]);
+    const blockedShots = statNumber(rawStats, ["blocked shots"]);
+    const totalShots = statNumber(rawStats, ["total shots", "shots"]) ??
+      (shotsOnTarget !== null && shotsOffTarget !== null && blockedShots !== null
+        ? shotsOnTarget + shotsOffTarget + blockedShots
+        : null);
+    const isHomeTeam = externalTeamId === homeExternalId;
+    const isAwayTeam = externalTeamId === awayExternalId;
+    const scoreFor = scoreAvailable
+      ? isHomeTeam ? score!.home : isAwayTeam ? score!.away : null
+      : null;
+    const scoreAgainst = scoreAvailable
+      ? isHomeTeam ? score!.away : isAwayTeam ? score!.home : null
+      : null;
     rows.push({
       match_id: matchId,
       team_id: localTeam.id,
-      possession: statNumber(rawStats, ["possession", "possession %"]),
-      shots: statNumber(rawStats, ["total shots", "shots"]),
-      shots_on_target: statNumber(rawStats, ["shots on target"]),
-      goals: statNumber(rawStats, ["goals"]),
-      goals_conceded: statNumber(rawStats, ["goals conceded"]),
+      possession: rawPossession !== null && rawPossession > 0 && rawPossession <= 1
+        ? rawPossession * 100
+        : rawPossession,
+      shots: totalShots,
+      shots_on_target: shotsOnTarget,
+      goals: statNumber(rawStats, ["goals", "goals scored"]) ?? scoreFor,
+      goals_conceded: statNumber(rawStats, ["goals conceded", "goals against"]) ?? scoreAgainst,
       xg: statNumber(rawStats, ["expected goals", "xg"]),
       raw_stats: rawStats,
       updated_at: new Date().toISOString(),
@@ -482,11 +510,7 @@ function matchStatus(value: unknown) {
 function statNumber(stats: JsonObject, aliases: string[]) {
   const wanted = new Set(aliases.map(normalizeLabel));
   for (const [label, value] of Object.entries(stats)) {
-    const normalized = normalizeLabel(label);
-    if (
-      wanted.has(normalized) ||
-      [...wanted].some((alias) => alias.length > 3 && normalized.includes(alias))
-    ) return numberOrNull(value);
+    if (wanted.has(normalizeLabel(label))) return numberOrNull(value);
   }
   return null;
 }
