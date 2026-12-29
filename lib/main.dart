@@ -106,10 +106,7 @@ class _AppShellState extends State<AppShell> {
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= 900;
         final pages = [
-          HomePage(
-            client: widget.client,
-            onOpenMatches: () => _selectTab(1),
-          ),
+          HomePage(client: widget.client, onOpenMatches: () => _selectTab(1)),
           MatchesPage(client: widget.client),
           const TransfersPage(),
           StatisticsPage(client: widget.client),
@@ -339,7 +336,11 @@ class _NavigationItem extends StatelessWidget {
 }
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.client, required this.onOpenMatches});
+  const HomePage({
+    super.key,
+    required this.client,
+    required this.onOpenMatches,
+  });
 
   final SupabaseClient client;
   final VoidCallback onOpenMatches;
@@ -361,20 +362,23 @@ class _HomePageState extends State<HomePage> {
     final rows = await widget.client
         .from('matches')
         .select(
-          'id,kickoff_at,'
+          'id,external_id,kickoff_at,status,home_score,away_score,'
           'competition:competitions(name),'
-          'home_team:teams!matches_home_team_id_fkey(name,short_name,logo_url),'
-          'away_team:teams!matches_away_team_id_fkey(name,short_name,logo_url),'
+          'home_team:teams!matches_home_team_id_fkey(id,external_id,name,short_name,logo_url),'
+          'away_team:teams!matches_away_team_id_fkey(id,external_id,name,short_name,logo_url),'
           'predictions(market,pick,confidence,model_version,computed_at)',
         )
         .gte('kickoff_at', DateTime.now().toUtc().toIso8601String())
         .neq('status', 'cancelled')
         .order('kickoff_at')
-        .limit(3);
+        .limit(100);
 
-    return rows
-        .map((row) => Match.fromSupabase(Map<String, dynamic>.from(row)))
-        .toList();
+    final matches =
+        rows
+            .map((row) => Match.fromSupabase(Map<String, dynamic>.from(row)))
+            .toList()
+          ..sort(_compareMatches);
+    return matches.take(3).toList();
   }
 
   @override
@@ -421,6 +425,10 @@ class _HomePageState extends State<HomePage> {
                 _FeaturedMatch(
                   match: matches.first,
                   onOpenMatches: widget.onOpenMatches,
+                  onOpenMatch: () =>
+                      _openMatchDetails(context, widget.client, matches.first),
+                  onOpenTeam: (teamId) =>
+                      _openTeamDetails(context, widget.client, teamId),
                 ),
                 if (matches.length > 1) ...[
                   const SizedBox(height: 24),
@@ -433,7 +441,8 @@ class _HomePageState extends State<HomePage> {
                   for (final match in matches.skip(1)) ...[
                     MatchCard(
                       league: match.league,
-                      time: '${_matchDayLabel(match.kickoffAt)} · ${match.time}',
+                      time:
+                          '${_matchDayLabel(match.kickoffAt)} · ${match.time}',
                       home: match.home,
                       away: match.away,
                       homeCode: match.homeCode,
@@ -441,6 +450,17 @@ class _HomePageState extends State<HomePage> {
                       homeLogoUrl: match.homeLogoUrl,
                       awayLogoUrl: match.awayLogoUrl,
                       probability: match.probability,
+                      onTap: match.id == null
+                          ? null
+                          : () => _openMatchDetails(
+                              context,
+                              widget.client,
+                              match,
+                            ),
+                      onOpenTeam: (teamId) =>
+                          _openTeamDetails(context, widget.client, teamId),
+                      homeTeamId: match.homeTeamId,
+                      awayTeamId: match.awayTeamId,
                     ),
                     const SizedBox(height: 10),
                   ],
@@ -472,121 +492,232 @@ String _matchDayLabel(DateTime? kickoff) {
   return '${weekdays[kickoff.weekday - 1]} ${kickoff.day.toString().padLeft(2, '0')}/${kickoff.month.toString().padLeft(2, '0')}';
 }
 
+int _competitionPriority(String name) {
+  final normalized = name.toLowerCase();
+  if (normalized.contains('champions league')) return 0;
+  if (normalized.contains('premier league')) return 1;
+  if (normalized.contains('la liga') ||
+      normalized.contains('primera division')) {
+    return 2;
+  }
+  if (normalized.contains('serie a')) return 3;
+  if (normalized.contains('bundesliga')) return 4;
+  if (normalized.contains('ligue 1')) return 5;
+  if (normalized.contains('europa league')) return 6;
+  if (normalized.contains('conference league')) return 7;
+  if (normalized.contains('nations league') ||
+      normalized.contains('european championship')) {
+    return 8;
+  }
+  if (normalized.contains('ligue 2') ||
+      normalized.contains('championship') ||
+      normalized.contains('segunda division')) {
+    return 9;
+  }
+  return 100;
+}
+
+int _compareMatches(Match left, Match right) {
+  final priority = _competitionPriority(
+    left.league,
+  ).compareTo(_competitionPriority(right.league));
+  if (priority != 0) return priority;
+  final league = left.league.compareTo(right.league);
+  if (league != 0) return league;
+  return (left.kickoffAt ?? DateTime(9999)).compareTo(
+    right.kickoffAt ?? DateTime(9999),
+  );
+}
+
+void _openMatchDetails(
+  BuildContext context,
+  SupabaseClient client,
+  Match match,
+) {
+  final matchId = match.id;
+  if (matchId == null) return;
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => MatchDetailsPage(client: client, matchId: matchId),
+    ),
+  );
+}
+
+void _openTeamDetails(
+  BuildContext context,
+  SupabaseClient client,
+  String teamId,
+) {
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => TeamDetailsPage(client: client, teamId: teamId),
+    ),
+  );
+}
+
 class _FeaturedMatch extends StatelessWidget {
-  const _FeaturedMatch({required this.match, required this.onOpenMatches});
+  const _FeaturedMatch({
+    required this.match,
+    required this.onOpenMatches,
+    required this.onOpenMatch,
+    required this.onOpenTeam,
+  });
 
   final Match match;
   final VoidCallback onOpenMatches;
+  final VoidCallback onOpenMatch;
+  final ValueChanged<String> onOpenTeam;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(22),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(22),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF12364A), Color(0xFF0D1B2C), Color(0xFF10213A)],
-        ),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const _LiveBadge(label: 'PROCHAIN MATCH'),
-              const Spacer(),
-              Flexible(
-                child: Text(
-                  match.league,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(color: AppColors.muted, fontSize: 12),
-                ),
-              ),
-            ],
+    return InkWell(
+      onTap: onOpenMatch,
+      borderRadius: BorderRadius.circular(22),
+      child: Container(
+        padding: const EdgeInsets.all(22),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(22),
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF12364A), Color(0xFF0D1B2C), Color(0xFF10213A)],
           ),
-          const SizedBox(height: 22),
-          Row(
-            children: [
-              Expanded(
-                child: _TeamColumn(
-                  code: match.homeCode,
-                  name: match.home,
-                  logoUrl: match.homeLogoUrl,
-                ),
-              ),
-              Column(
-                children: [
-                  Text(
-                    '${_matchDayLabel(match.kickoffAt)} · ${match.time}',
-                    style: const TextStyle(color: AppColors.muted, fontSize: 10),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'VS',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const _LiveBadge(label: 'PROCHAIN MATCH'),
+                const Spacer(),
+                Flexible(
+                  child: Text(
+                    match.league,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(
                       color: AppColors.muted,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 22),
+            Row(
+              children: [
+                Expanded(
+                  child: _TeamColumn(
+                    code: match.homeCode,
+                    name: match.home,
+                    logoUrl: match.homeLogoUrl,
+                    onTap: match.homeTeamId == null
+                        ? null
+                        : () => onOpenTeam(match.homeTeamId!),
+                  ),
+                ),
+                Column(
+                  children: [
+                    Text(
+                      '${_matchDayLabel(match.kickoffAt)} · ${match.time}',
+                      style: const TextStyle(
+                        color: AppColors.muted,
+                        fontSize: 10,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'VS',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.muted,
+                      ),
+                    ),
+                  ],
+                ),
+                Expanded(
+                  child: _TeamColumn(
+                    code: match.awayCode,
+                    name: match.away,
+                    logoUrl: match.awayLogoUrl,
+                    alignEnd: true,
+                    onTap: match.awayTeamId == null
+                        ? null
+                        : () => onOpenTeam(match.awayTeamId!),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Align(
+              alignment: Alignment.center,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  TextButton.icon(
+                    onPressed: onOpenMatch,
+                    icon: const Icon(Icons.article_outlined, size: 17),
+                    label: const Text('Avant-match'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.green,
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: onOpenMatches,
+                    icon: const Icon(Icons.arrow_forward_rounded, size: 17),
+                    label: const Text('Voir tous les matchs'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.green,
                     ),
                   ),
                 ],
               ),
-              Expanded(
-                child: _TeamColumn(
-                  code: match.awayCode,
-                  name: match.away,
-                  logoUrl: match.awayLogoUrl,
-                  alignEnd: true,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: onOpenMatches,
-              icon: const Icon(Icons.arrow_forward_rounded, size: 17),
-              label: const Text('Voir tous les matchs'),
-              style: TextButton.styleFrom(foregroundColor: AppColors.green),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
+
 class _TeamColumn extends StatelessWidget {
   const _TeamColumn({
     required this.code,
     required this.name,
     this.logoUrl,
     this.alignEnd = false,
+    this.onTap,
   });
   final String code;
   final String name;
   final String? logoUrl;
   final bool alignEnd;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: alignEnd
-          ? CrossAxisAlignment.end
-          : CrossAxisAlignment.start,
-      children: [
-        _TeamBadge(code: code, logoUrl: logoUrl, large: true),
-        const SizedBox(height: 8),
-        Text(
-          name,
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Column(
+          crossAxisAlignment: alignEnd
+              ? CrossAxisAlignment.end
+              : CrossAxisAlignment.start,
+          children: [
+            _TeamBadge(code: code, logoUrl: logoUrl, large: true),
+            const SizedBox(height: 8),
+            Text(
+              name,
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
@@ -634,10 +765,10 @@ class _MatchesPageState extends State<MatchesPage> {
       final page = await widget.client
           .from('matches')
           .select(
-            'id,kickoff_at,'
+            'id,external_id,kickoff_at,status,home_score,away_score,'
             'competition:competitions(name),'
-            'home_team:teams!matches_home_team_id_fkey(name,short_name,logo_url),'
-            'away_team:teams!matches_away_team_id_fkey(name,short_name,logo_url),'
+            'home_team:teams!matches_home_team_id_fkey(id,external_id,name,short_name,logo_url),'
+            'away_team:teams!matches_away_team_id_fkey(id,external_id,name,short_name,logo_url),'
             'predictions(market,pick,confidence,model_version,computed_at)',
           )
           .gte('kickoff_at', seasonStart.toUtc().toIso8601String())
@@ -669,6 +800,7 @@ class _MatchesPageState extends State<MatchesPage> {
       ..addAll(favoriteIds);
     return _MatchesData(matches: matches);
   }
+
   Future<void> _toggleFavorite(Match match) async {
     final user = widget.client.auth.currentUser;
     final matchId = match.id;
@@ -726,7 +858,13 @@ class _MatchesPageState extends State<MatchesPage> {
         ),
         const SizedBox(height: 20),
         _FilterChips(
-          values: const ['Aujourd’hui', 'Demain', 'À venir', 'Saison', 'Favoris'],
+          values: const [
+            'Aujourd’hui',
+            'Demain',
+            'À venir',
+            'Saison',
+            'Favoris',
+          ],
           selected: _filter,
           onSelected: (value) => setState(() => _filter = value),
         ),
@@ -736,11 +874,7 @@ class _MatchesPageState extends State<MatchesPage> {
           child: Text(
             'Tous les matchs synchronisés pour la période choisie. '
             'La mise à jour automatique couvre les 7 prochains jours.',
-            style: TextStyle(
-              color: AppColors.muted,
-              fontSize: 12,
-              height: 1.4,
-            ),
+            style: TextStyle(color: AppColors.muted, fontSize: 12, height: 1.4),
           ),
         ),
         const SizedBox(height: 16),
@@ -767,7 +901,9 @@ class _MatchesPageState extends State<MatchesPage> {
             final now = DateTime.now();
             final today = DateUtils.dateOnly(now);
             final tomorrow = today.add(const Duration(days: 1));
-            final seasonStartYear = today.month >= 7 ? today.year : today.year - 1;
+            final seasonStartYear = today.month >= 7
+                ? today.year
+                : today.year - 1;
             final seasonStart = DateTime(seasonStartYear, 7, 1);
             final seasonEnd = DateTime(seasonStartYear + 1, 7, 1);
             final matches = data.matches.where((match) {
@@ -777,12 +913,15 @@ class _MatchesPageState extends State<MatchesPage> {
               final kickoff = match.kickoffAt;
               if (kickoff == null) return false;
               if (_filter == 'Saison') {
-                return !kickoff.isBefore(seasonStart) && kickoff.isBefore(seasonEnd);
+                return !kickoff.isBefore(seasonStart) &&
+                    kickoff.isBefore(seasonEnd);
               }
               if (_filter == 'À venir') return kickoff.isAfter(now);
-              if (_filter == 'Demain') return DateUtils.isSameDay(kickoff, tomorrow);
+              if (_filter == 'Demain')
+                return DateUtils.isSameDay(kickoff, tomorrow);
               return DateUtils.isSameDay(kickoff, today);
             }).toList();
+            matches.sort(_compareMatches);
             if (matches.isEmpty) {
               final isFavorites = _filter == 'Favoris';
               return _EmptyState(
@@ -798,26 +937,73 @@ class _MatchesPageState extends State<MatchesPage> {
               );
             }
 
+            final byLeague = <String, List<Match>>{};
+            for (final match in matches) {
+              byLeague.putIfAbsent(match.league, () => []).add(match);
+            }
             return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final match in matches)
+                for (final league in byLeague.entries) ...[
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: MatchCard(
-                      league: match.league,
-                      time: match.time,
-                      home: match.home,
-                      away: match.away,
-                      homeCode: match.homeCode,
-                      awayCode: match.awayCode,
-                      probability: match.probability,
-                      homeLogoUrl: match.homeLogoUrl,
-                      awayLogoUrl: match.awayLogoUrl,
-                      favorite:
-                          match.id != null && _favorites.contains(match.id),
-                      onFavorite: () => _toggleFavorite(match),
+                    padding: const EdgeInsets.only(top: 10, bottom: 10),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.sports_soccer_rounded,
+                          color: AppColors.green,
+                          size: 16,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            league.key,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '${league.value.length} matchs',
+                          style: const TextStyle(
+                            color: AppColors.muted,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
+                  for (final match in league.value)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: MatchCard(
+                        league: match.league,
+                        time: match.time,
+                        home: match.home,
+                        away: match.away,
+                        homeCode: match.homeCode,
+                        awayCode: match.awayCode,
+                        probability: match.probability,
+                        homeLogoUrl: match.homeLogoUrl,
+                        awayLogoUrl: match.awayLogoUrl,
+                        homeTeamId: match.homeTeamId,
+                        awayTeamId: match.awayTeamId,
+                        favorite:
+                            match.id != null && _favorites.contains(match.id),
+                        onFavorite: () => _toggleFavorite(match),
+                        onTap: match.id == null
+                            ? null
+                            : () => _openMatchDetails(
+                                context,
+                                widget.client,
+                                match,
+                              ),
+                        onOpenTeam: (teamId) =>
+                            _openTeamDetails(context, widget.client, teamId),
+                      ),
+                    ),
+                ],
               ],
             );
           },
@@ -849,6 +1035,10 @@ class MatchCard extends StatelessWidget {
     this.awayLogoUrl,
     this.favorite = false,
     this.onFavorite,
+    this.onTap,
+    this.onOpenTeam,
+    this.homeTeamId,
+    this.awayTeamId,
   });
 
   final String league;
@@ -862,96 +1052,115 @@ class MatchCard extends StatelessWidget {
   final String? awayLogoUrl;
   final bool favorite;
   final VoidCallback? onFavorite;
+  final VoidCallback? onTap;
+  final ValueChanged<String>? onOpenTeam;
+  final String? homeTeamId;
+  final String? awayTeamId;
 
   @override
   Widget build(BuildContext context) {
-    return _Panel(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        children: [
-          Row(
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(17),
+        child: _Panel(
+          padding: const EdgeInsets.all(16),
+          child: Column(
             children: [
-              const Icon(
-                Icons.sports_soccer_rounded,
-                size: 15,
-                color: AppColors.green,
-              ),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text(
-                  league,
-                  style: TextStyle(color: AppColors.muted, fontSize: 12),
-                ),
-              ),
-              Text(
-                time,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              if (onFavorite != null) ...[
-                const SizedBox(width: 8),
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  onPressed: onFavorite,
-                  tooltip: favorite
-                      ? 'Retirer des favoris'
-                      : 'Ajouter aux favoris',
-                  icon: Icon(
-                    favorite ? Icons.star_rounded : Icons.star_border_rounded,
-                    color: favorite ? AppColors.green : AppColors.muted,
+              Row(
+                children: [
+                  const Icon(
+                    Icons.sports_soccer_rounded,
+                    size: 15,
+                    color: AppColors.green,
                   ),
-                ),
-              ],
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      league,
+                      style: TextStyle(color: AppColors.muted, fontSize: 12),
+                    ),
+                  ),
+                  Text(
+                    time,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (onFavorite != null) ...[
+                    const SizedBox(width: 8),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onFavorite,
+                      tooltip: favorite
+                          ? 'Retirer des favoris'
+                          : 'Ajouter aux favoris',
+                      icon: Icon(
+                        favorite
+                            ? Icons.star_rounded
+                            : Icons.star_border_rounded,
+                        color: favorite ? AppColors.green : AppColors.muted,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: _TeamLine(
+                      code: homeCode,
+                      name: home,
+                      logoUrl: homeLogoUrl,
+                      onTap: homeTeamId == null || onOpenTeam == null
+                          ? null
+                          : () => onOpenTeam!(homeTeamId!),
+                    ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 8),
+                    child: Text(
+                      'VS',
+                      style: TextStyle(color: AppColors.muted, fontSize: 11),
+                    ),
+                  ),
+                  Expanded(
+                    child: _TeamLine(
+                      code: awayCode,
+                      name: away,
+                      logoUrl: awayLogoUrl,
+                      alignEnd: true,
+                      onTap: awayTeamId == null || onOpenTeam == null
+                          ? null
+                          : () => onOpenTeam!(awayTeamId!),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Text(
+                    'Tendance 1 · N · 2',
+                    style: TextStyle(color: AppColors.muted, fontSize: 11),
+                  ),
+                  const Spacer(),
+                  Text(
+                    probability,
+                    style: const TextStyle(
+                      color: AppColors.green,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _TeamLine(
-                  code: homeCode,
-                  name: home,
-                  logoUrl: homeLogoUrl,
-                ),
-              ),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 8),
-                child: Text(
-                  'VS',
-                  style: TextStyle(color: AppColors.muted, fontSize: 11),
-                ),
-              ),
-              Expanded(
-                child: _TeamLine(
-                  code: awayCode,
-                  name: away,
-                  logoUrl: awayLogoUrl,
-                  alignEnd: true,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Text(
-                'Tendance 1 · N · 2',
-                style: TextStyle(color: AppColors.muted, fontSize: 11),
-              ),
-              const Spacer(),
-              Text(
-                probability,
-                style: const TextStyle(
-                  color: AppColors.green,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -963,11 +1172,13 @@ class _TeamLine extends StatelessWidget {
     required this.name,
     this.logoUrl,
     this.alignEnd = false,
+    this.onTap,
   });
   final String code;
   final String name;
   final String? logoUrl;
   final bool alignEnd;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -981,13 +1192,20 @@ class _TeamLine extends StatelessWidget {
         textAlign: alignEnd ? TextAlign.right : TextAlign.left,
       ),
     );
-    return Row(
-      mainAxisAlignment: alignEnd
-          ? MainAxisAlignment.end
-          : MainAxisAlignment.start,
-      children: alignEnd
-          ? [nameWidget, const SizedBox(width: 8), badge]
-          : [badge, const SizedBox(width: 8), nameWidget],
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          mainAxisAlignment: alignEnd
+              ? MainAxisAlignment.end
+              : MainAxisAlignment.start,
+          children: alignEnd
+              ? [nameWidget, const SizedBox(width: 8), badge]
+              : [badge, const SizedBox(width: 8), nameWidget],
+        ),
+      ),
     );
   }
 }
@@ -1571,7 +1789,11 @@ class _StatisticsPageState extends State<StatisticsPage> {
               value: _seasonYear,
               underline: const SizedBox.shrink(),
               items: [
-                for (var year = DateTime.now().year; year >= DateTime.now().year - 3; year--)
+                for (
+                  var year = DateTime.now().year;
+                  year >= DateTime.now().year - 3;
+                  year--
+                )
                   DropdownMenuItem(
                     value: year,
                     child: Text('$year/${(year + 1).toString().substring(2)}'),
@@ -1677,7 +1899,11 @@ class _StatisticsPageState extends State<StatisticsPage> {
                     padding: const EdgeInsets.symmetric(horizontal: 14),
                     child: Column(
                       children: [
-                        for (var index = 0; index < summary.topPlayers.length; index++)
+                        for (
+                          var index = 0;
+                          index < summary.topPlayers.length;
+                          index++
+                        )
                           _PlayerStatRow(
                             rank: index + 1,
                             name: summary.topPlayers[index].key,
@@ -1781,7 +2007,10 @@ class _PlayerStatRow extends StatelessWidget {
             width: 25,
             child: Text(
               '$rank',
-              style: const TextStyle(color: AppColors.green, fontWeight: FontWeight.w800),
+              style: const TextStyle(
+                color: AppColors.green,
+                fontWeight: FontWeight.w800,
+              ),
             ),
           ),
           Expanded(
@@ -1801,6 +2030,7 @@ class _PlayerStatRow extends StatelessWidget {
     );
   }
 }
+
 class _StatCard extends StatelessWidget {
   const _StatCard({
     required this.label,
@@ -2241,10 +2471,7 @@ class _SignedInProfile extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const Icon(
-                    Icons.science_outlined,
-                    color: AppColors.green,
-                  ),
+                  const Icon(Icons.science_outlined, color: AppColors.green),
                 ],
               ),
               if (snapshot.hasError) ...[
@@ -2526,6 +2753,7 @@ class _DemoNotice extends StatelessWidget {
     );
   }
 }
+
 class _EmptyState extends StatelessWidget {
   const _EmptyState({
     required this.icon,
@@ -2575,7 +2803,13 @@ class Match {
     this.homeLogoUrl,
     this.awayLogoUrl,
     this.id,
+    this.externalId,
     this.kickoffAt,
+    this.status = 'scheduled',
+    this.homeScore,
+    this.awayScore,
+    this.homeTeamId,
+    this.awayTeamId,
   });
 
   factory Match.fromSupabase(Map<String, dynamic> row) {
@@ -2601,6 +2835,12 @@ class Match {
       homeLogoUrl: homeTeam?['logo_url'] as String?,
       awayLogoUrl: awayTeam?['logo_url'] as String?,
       probability: _predictionSummary(rawPredictions),
+      externalId: row['external_id'] as String?,
+      status: row['status'] as String? ?? 'scheduled',
+      homeScore: row['home_score'] as int?,
+      awayScore: row['away_score'] as int?,
+      homeTeamId: homeTeam?['id'] as String?,
+      awayTeamId: awayTeam?['id'] as String?,
     );
   }
 
@@ -2655,7 +2895,13 @@ class Match {
   }
 
   final String? id;
+  final String? externalId;
   final DateTime? kickoffAt;
+  final String status;
+  final int? homeScore;
+  final int? awayScore;
+  final String? homeTeamId;
+  final String? awayTeamId;
   final String league;
   final String time;
   final String home;
@@ -2665,6 +2911,745 @@ class Match {
   final String probability;
   final String? homeLogoUrl;
   final String? awayLogoUrl;
+}
+
+class MatchDetailsPage extends StatefulWidget {
+  const MatchDetailsPage({
+    super.key,
+    required this.client,
+    required this.matchId,
+  });
+
+  final SupabaseClient client;
+  final String matchId;
+
+  @override
+  State<MatchDetailsPage> createState() => _MatchDetailsPageState();
+}
+
+class _MatchDetailsPageState extends State<MatchDetailsPage> {
+  late final Future<Map<String, dynamic>?> _matchFuture = _loadMatch();
+
+  Future<Map<String, dynamic>?> _loadMatch() async {
+    final row = await widget.client
+        .from('matches')
+        .select(
+          'id,external_id,kickoff_at,status,home_score,away_score,'
+          'competition:competitions(name,country,season,logo_url),'
+          'home_team:teams!matches_home_team_id_fkey(id,external_id,name,short_name,logo_url),'
+          'away_team:teams!matches_away_team_id_fkey(id,external_id,name,short_name,logo_url),'
+          'predictions(market,pick,confidence,model_version,computed_at),'
+          'team_stats:team_match_stats(team_id,possession,shots,shots_on_target,xg),'
+          'player_stats:player_match_stats(minutes_played,goals,assists,rating,player:players(full_name)),'
+          'events:match_events(event_time,event_type,player_name,assisting_player_name,substituted_player_name,team_id)',
+        )
+        .eq('id', widget.matchId)
+        .maybeSingle();
+    return row == null ? null : Map<String, dynamic>.from(row);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Avant-match')),
+      body: FutureBuilder<Map<String, dynamic>?>(
+        future: _matchFuture,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(
+              child: CircularProgressIndicator(color: AppColors.green),
+            );
+          }
+          if (snapshot.hasError) {
+            return _PageScaffold(
+              children: [
+                _EmptyState(
+                  icon: Icons.cloud_off_rounded,
+                  title: 'Fiche indisponible',
+                  description: '${snapshot.error}',
+                ),
+              ],
+            );
+          }
+          final row = snapshot.data;
+          if (row == null) {
+            return const _PageScaffold(
+              children: [
+                _EmptyState(
+                  icon: Icons.search_off_rounded,
+                  title: 'Match introuvable',
+                  description:
+                      'Ce match n’est plus disponible dans FooTransfert.',
+                ),
+              ],
+            );
+          }
+          return _buildDetails(context, row);
+        },
+      ),
+    );
+  }
+
+  Widget _buildDetails(BuildContext context, Map<String, dynamic> row) {
+    final match = Match.fromSupabase(row);
+    final teamStats = _asMapList(row['team_stats']);
+    final playerStats = _asMapList(row['player_stats'])
+      ..sort((a, b) {
+        final goals = _intValue(b['goals']).compareTo(_intValue(a['goals']));
+        return goals != 0
+            ? goals
+            : _intValue(b['assists']).compareTo(_intValue(a['assists']));
+      });
+    final events = _asMapList(row['events']);
+    final homeTeam = _asMap(row['home_team']);
+    final awayTeam = _asMap(row['away_team']);
+    final status = _matchStatusLabel(match.status);
+    final hasScore = match.homeScore != null && match.awayScore != null;
+
+    return _PageScaffold(
+      children: [
+        _PageHeading(
+          eyebrow: match.league.toUpperCase(),
+          title: 'La fiche du match',
+          subtitle: '${_formatMatchDate(match.kickoffAt)} · $status',
+        ),
+        const SizedBox(height: 18),
+        _Panel(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  _LiveBadge(label: status.toUpperCase()),
+                  const Spacer(),
+                  Text(
+                    match.time,
+                    style: const TextStyle(
+                      color: AppColors.muted,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 22),
+              Row(
+                children: [
+                  Expanded(
+                    child: _TeamColumn(
+                      code: match.homeCode,
+                      name: match.home,
+                      logoUrl: match.homeLogoUrl,
+                      onTap: match.homeTeamId == null
+                          ? null
+                          : () => _openTeamDetails(
+                              context,
+                              widget.client,
+                              match.homeTeamId!,
+                            ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Text(
+                      hasScore
+                          ? '${match.homeScore} - ${match.awayScore}'
+                          : 'VS',
+                      style: TextStyle(
+                        color: hasScore ? AppColors.white : AppColors.muted,
+                        fontSize: hasScore ? 25 : 18,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: _TeamColumn(
+                      code: match.awayCode,
+                      name: match.away,
+                      logoUrl: match.awayLogoUrl,
+                      alignEnd: true,
+                      onTap: match.awayTeamId == null
+                          ? null
+                          : () => _openTeamDetails(
+                              context,
+                              widget.client,
+                              match.awayTeamId!,
+                            ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                '${match.league} · ${_formatMatchDate(match.kickoffAt)}',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: AppColors.muted, fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        _SectionHeading(title: 'Tendance 1 · N · 2'),
+        const SizedBox(height: 9),
+        _Panel(
+          child: Text(
+            match.probability,
+            style: const TextStyle(
+              color: AppColors.green,
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+        const SizedBox(height: 18),
+        const _SectionHeading(title: 'Statistiques des équipes'),
+        const SizedBox(height: 9),
+        if (teamStats.isEmpty)
+          const _EmptyState(
+            icon: Icons.insights_rounded,
+            title: 'Statistiques pas encore disponibles',
+            description:
+                'La fiche est consultable avant le coup d’envoi. Les statistiques apparaîtront après leur synchronisation.',
+          )
+        else
+          _TeamMatchStatsPanel(
+            homeTeam: homeTeam,
+            awayTeam: awayTeam,
+            stats: teamStats,
+          ),
+        const SizedBox(height: 18),
+        const _SectionHeading(title: 'Joueurs'),
+        const SizedBox(height: 9),
+        if (playerStats.isEmpty)
+          const _Panel(
+            child: Text(
+              'Les minutes, buts et passes décisives seront affichés lorsque la feuille de match sera disponible.',
+              style: TextStyle(color: AppColors.muted, fontSize: 12),
+            ),
+          )
+        else
+          _Panel(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Column(
+              children: [
+                for (final playerRow in playerStats.take(12))
+                  _MatchPlayerRow(row: playerRow),
+              ],
+            ),
+          ),
+        const SizedBox(height: 18),
+        const _SectionHeading(title: 'Événements'),
+        const SizedBox(height: 9),
+        if (events.isEmpty)
+          const _Panel(
+            child: Text(
+              'Aucun événement enregistré pour le moment.',
+              style: TextStyle(color: AppColors.muted, fontSize: 12),
+            ),
+          )
+        else
+          _Panel(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Column(
+              children: [
+                for (final event in events) _MatchEventRow(event: event),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _TeamMatchStatsPanel extends StatelessWidget {
+  const _TeamMatchStatsPanel({
+    required this.homeTeam,
+    required this.awayTeam,
+    required this.stats,
+  });
+
+  final Map<String, dynamic>? homeTeam;
+  final Map<String, dynamic>? awayTeam;
+  final List<Map<String, dynamic>> stats;
+
+  @override
+  Widget build(BuildContext context) {
+    final homeId = homeTeam?['id'];
+    final awayId = awayTeam?['id'];
+    Map<String, dynamic>? forTeam(dynamic id) {
+      for (final row in stats) {
+        if (row['team_id'] == id) return row;
+      }
+      return null;
+    }
+
+    final homeStats = forTeam(homeId);
+    final awayStats = forTeam(awayId);
+    String format(dynamic value, {String suffix = ''}) {
+      if (value is! num) return '—';
+      return '${value % 1 == 0 ? value.toInt() : value.toStringAsFixed(2)}$suffix';
+    }
+
+    return _Panel(
+      child: Column(
+        children: [
+          _CompareStatRow(
+            label: 'Possession',
+            home: format(homeStats?['possession'], suffix: '%'),
+            away: format(awayStats?['possession'], suffix: '%'),
+          ),
+          _CompareStatRow(
+            label: 'Tirs',
+            home: format(homeStats?['shots']),
+            away: format(awayStats?['shots']),
+          ),
+          _CompareStatRow(
+            label: 'Tirs cadrés',
+            home: format(homeStats?['shots_on_target']),
+            away: format(awayStats?['shots_on_target']),
+          ),
+          _CompareStatRow(
+            label: 'xG',
+            home: format(homeStats?['xg']),
+            away: format(awayStats?['xg']),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CompareStatRow extends StatelessWidget {
+  const _CompareStatRow({
+    required this.label,
+    required this.home,
+    required this.away,
+  });
+
+  final String label;
+  final String home;
+  final String away;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 9),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              home,
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: AppColors.muted, fontSize: 12),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              away,
+              textAlign: TextAlign.right,
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MatchPlayerRow extends StatelessWidget {
+  const _MatchPlayerRow({required this.row});
+
+  final Map<String, dynamic> row;
+
+  @override
+  Widget build(BuildContext context) {
+    final player = _asMap(row['player']);
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(player?['full_name'] as String? ?? 'Joueur'),
+      subtitle: Text('${_intValue(row['minutes_played'])} min'),
+      trailing: Text(
+        '${_intValue(row['goals'])} buts · ${_intValue(row['assists'])} pd',
+        style: const TextStyle(color: AppColors.green, fontSize: 11),
+      ),
+    );
+  }
+}
+
+class _MatchEventRow extends StatelessWidget {
+  const _MatchEventRow({required this.event});
+
+  final Map<String, dynamic> event;
+
+  @override
+  Widget build(BuildContext context) {
+    final player = event['player_name'] as String?;
+    final assist = event['assisting_player_name'] as String?;
+    final detail = [
+      player,
+      assist == null ? null : 'passe de $assist',
+    ].whereType<String>().where((value) => value.isNotEmpty).join(' · ');
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Text(
+        event['event_time'] as String? ?? '',
+        style: const TextStyle(
+          color: AppColors.green,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      title: Text(event['event_type'] as String? ?? 'Événement'),
+      subtitle: detail.isEmpty ? null : Text(detail),
+    );
+  }
+}
+
+class TeamDetailsPage extends StatefulWidget {
+  const TeamDetailsPage({
+    super.key,
+    required this.client,
+    required this.teamId,
+  });
+
+  final SupabaseClient client;
+  final String teamId;
+
+  @override
+  State<TeamDetailsPage> createState() => _TeamDetailsPageState();
+}
+
+class _TeamDetailsPageState extends State<TeamDetailsPage> {
+  late final Future<Map<String, dynamic>?> _teamFuture = _loadTeam();
+
+  Future<Map<String, dynamic>?> _loadTeam() async {
+    final team = await widget.client
+        .from('teams')
+        .select('id,external_id,name,short_name,logo_url')
+        .eq('id', widget.teamId)
+        .maybeSingle();
+    if (team == null) return null;
+
+    final matchRows = await widget.client
+        .from('matches')
+        .select(
+          'id,external_id,kickoff_at,status,home_score,away_score,'
+          'competition:competitions(name),'
+          'home_team:teams!matches_home_team_id_fkey(id,external_id,name,short_name,logo_url),'
+          'away_team:teams!matches_away_team_id_fkey(id,external_id,name,short_name,logo_url),'
+          'predictions(market,pick,confidence,model_version,computed_at)',
+        )
+        .or('home_team_id.eq.${widget.teamId},away_team_id.eq.${widget.teamId}')
+        .order('kickoff_at', ascending: false)
+        .limit(100);
+    final statRows = await widget.client
+        .from('team_match_stats')
+        .select('possession,shots,shots_on_target,xg,goals,goals_conceded')
+        .eq('team_id', widget.teamId)
+        .order('updated_at', ascending: false)
+        .limit(100);
+    return {
+      'team': Map<String, dynamic>.from(team),
+      'matches': matchRows,
+      'stats': statRows,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Équipe')),
+      body: FutureBuilder<Map<String, dynamic>?>(
+        future: _teamFuture,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(
+              child: CircularProgressIndicator(color: AppColors.green),
+            );
+          }
+          if (snapshot.hasError) {
+            return _PageScaffold(
+              children: [
+                _EmptyState(
+                  icon: Icons.cloud_off_rounded,
+                  title: 'Équipe indisponible',
+                  description: '${snapshot.error}',
+                ),
+              ],
+            );
+          }
+          final data = snapshot.data;
+          if (data == null) {
+            return const _PageScaffold(
+              children: [
+                _EmptyState(
+                  icon: Icons.search_off_rounded,
+                  title: 'Équipe introuvable',
+                  description:
+                      'Cette équipe n’est plus disponible dans FooTransfert.',
+                ),
+              ],
+            );
+          }
+          return _buildTeam(data);
+        },
+      ),
+    );
+  }
+
+  Widget _buildTeam(Map<String, dynamic> data) {
+    final team = _asMap(data['team'])!;
+    final matches = _asMapList(
+      data['matches'],
+    ).map(Match.fromSupabase).toList();
+    final stats = _asMapList(data['stats']);
+    final finished = matches.where(
+      (match) =>
+          match.status == 'finished' &&
+          match.homeScore != null &&
+          match.awayScore != null,
+    );
+    var wins = 0;
+    var draws = 0;
+    var losses = 0;
+    var goalsFor = 0;
+    var goalsAgainst = 0;
+    for (final match in finished) {
+      final isHome = match.homeTeamId == widget.teamId;
+      final forGoals = isHome ? match.homeScore! : match.awayScore!;
+      final againstGoals = isHome ? match.awayScore! : match.homeScore!;
+      goalsFor += forGoals;
+      goalsAgainst += againstGoals;
+      if (forGoals > againstGoals) {
+        wins++;
+      } else if (forGoals == againstGoals) {
+        draws++;
+      } else {
+        losses++;
+      }
+    }
+    final averageXg = _average(stats, 'xg');
+    final averagePossession = _average(stats, 'possession');
+    final averageShots = _average(stats, 'shots');
+    final recent = matches.where((match) => match.status == 'finished').take(5);
+    final upcoming =
+        matches
+            .where(
+              (match) =>
+                  (match.status == 'scheduled' ||
+                      match.status == 'postponed') &&
+                  match.kickoffAt != null &&
+                  match.kickoffAt!.isAfter(DateTime.now()),
+            )
+            .toList()
+          ..sort((a, b) => a.kickoffAt!.compareTo(b.kickoffAt!));
+    final teamName = team['name'] as String? ?? 'Équipe';
+
+    return _PageScaffold(
+      children: [
+        Row(
+          children: [
+            _TeamBadge(
+              code: Match._teamCode(team['short_name'] as String?, teamName),
+              logoUrl: team['logo_url'] as String?,
+              large: true,
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: _PageHeading(
+                eyebrow: 'FICHE ÉQUIPE',
+                title: teamName,
+                subtitle: '${matches.length} matchs récents enregistrés',
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            _StatCard(
+              label: 'Victoires',
+              value: '$wins',
+              icon: Icons.check_circle_outline_rounded,
+            ),
+            _StatCard(
+              label: 'Nuls',
+              value: '$draws',
+              icon: Icons.remove_circle_outline_rounded,
+            ),
+            _StatCard(
+              label: 'Défaites',
+              value: '$losses',
+              icon: Icons.cancel_outlined,
+            ),
+            _StatCard(
+              label: 'Buts',
+              value: '$goalsFor - $goalsAgainst',
+              icon: Icons.sports_score_rounded,
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        const _SectionHeading(title: 'Statistiques enregistrées'),
+        const SizedBox(height: 9),
+        _Panel(
+          child: Column(
+            children: [
+              _CompareStatRow(
+                label: 'xG moyen',
+                home: averageXg == null ? '—' : averageXg.toStringAsFixed(2),
+                away: '${stats.where((row) => row['xg'] is num).length} matchs',
+              ),
+              _CompareStatRow(
+                label: 'Possession moyenne',
+                home: averagePossession == null
+                    ? '—'
+                    : '${averagePossession.toStringAsFixed(1)}%',
+                away:
+                    '${stats.where((row) => row['possession'] is num).length} matchs',
+              ),
+              _CompareStatRow(
+                label: 'Tirs moyens',
+                home: averageShots == null
+                    ? '—'
+                    : averageShots.toStringAsFixed(1),
+                away:
+                    '${stats.where((row) => row['shots'] is num).length} matchs',
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        const _SectionHeading(title: 'Forme récente'),
+        const SizedBox(height: 9),
+        if (recent.isEmpty)
+          const _EmptyState(
+            icon: Icons.sports_soccer_rounded,
+            title: 'Aucun match enregistré',
+            description:
+                'Les résultats apparaîtront ici après synchronisation.',
+          )
+        else
+          for (final match in recent)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 9),
+              child: MatchCard(
+                league: match.league,
+                time: _formatMatchDate(match.kickoffAt),
+                home: match.home,
+                away: match.away,
+                homeCode: match.homeCode,
+                awayCode: match.awayCode,
+                probability: match.homeScore == null || match.awayScore == null
+                    ? match.probability
+                    : '${match.homeScore} - ${match.awayScore}',
+                homeLogoUrl: match.homeLogoUrl,
+                awayLogoUrl: match.awayLogoUrl,
+                homeTeamId: match.homeTeamId,
+                awayTeamId: match.awayTeamId,
+                onTap: match.id == null
+                    ? null
+                    : () => _openMatchDetails(context, widget.client, match),
+                onOpenTeam: (teamId) =>
+                    _openTeamDetails(context, widget.client, teamId),
+              ),
+            ),
+        if (upcoming.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          const _SectionHeading(title: 'Prochains matchs'),
+          const SizedBox(height: 9),
+          for (final match in upcoming.take(5))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 9),
+              child: MatchCard(
+                league: match.league,
+                time: _formatMatchDate(match.kickoffAt),
+                home: match.home,
+                away: match.away,
+                homeCode: match.homeCode,
+                awayCode: match.awayCode,
+                probability: match.probability,
+                homeLogoUrl: match.homeLogoUrl,
+                awayLogoUrl: match.awayLogoUrl,
+                homeTeamId: match.homeTeamId,
+                awayTeamId: match.awayTeamId,
+                onTap: match.id == null
+                    ? null
+                    : () => _openMatchDetails(context, widget.client, match),
+                onOpenTeam: (teamId) =>
+                    _openTeamDetails(context, widget.client, teamId),
+              ),
+            ),
+        ],
+        if (stats.isEmpty) ...[
+          const SizedBox(height: 6),
+          const Text(
+            'Les statistiques avancées reflètent les matchs pour lesquels Highlightly a fourni des données.',
+            style: TextStyle(color: AppColors.muted, fontSize: 11),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+double? _average(List<Map<String, dynamic>> rows, String key) {
+  final values = rows.map((row) => row[key]).whereType<num>().toList();
+  if (values.isEmpty) return null;
+  return values.fold<double>(0, (sum, value) => sum + value.toDouble()) /
+      values.length;
+}
+
+Map<String, dynamic>? _asMap(dynamic value) =>
+    value is Map<String, dynamic> ? value : null;
+
+List<Map<String, dynamic>> _asMapList(dynamic value) {
+  if (value is! List) return [];
+  return value.whereType<Map>().map(Map<String, dynamic>.from).toList();
+}
+
+int _intValue(dynamic value) => value is num ? value.toInt() : 0;
+
+String _matchStatusLabel(String status) => switch (status) {
+  'live' => 'En direct',
+  'finished' => 'Terminé',
+  'postponed' => 'Reporté',
+  'cancelled' => 'Annulé',
+  _ => 'À venir',
+};
+
+String _formatMatchDate(DateTime? date) {
+  if (date == null) return 'Horaire à confirmer';
+  const weekdays = [
+    'lundi',
+    'mardi',
+    'mercredi',
+    'jeudi',
+    'vendredi',
+    'samedi',
+    'dimanche',
+  ];
+  const months = [
+    'janvier',
+    'février',
+    'mars',
+    'avril',
+    'mai',
+    'juin',
+    'juillet',
+    'août',
+    'septembre',
+    'octobre',
+    'novembre',
+    'décembre',
+  ];
+  return '${weekdays[date.weekday - 1]} ${date.day} ${months[date.month - 1]} ${date.year}';
 }
 
 class Transfer {
