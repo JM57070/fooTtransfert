@@ -76,7 +76,10 @@ Deno.serve(async (request) => {
     if (body.mode === "match_ids") {
       return jsonResponse(await syncMatchIds(body.matchIds, body.includeBoxScore));
     }
-    return jsonResponse({ error: "mode must be 'date' or 'match_ids'." }, 400);
+    if (body.mode === "standings") {
+      return jsonResponse(await syncStandings(body.leagueIds));
+    }
+    return jsonResponse({ error: "mode must be 'date', 'upcoming', 'match_ids' or 'standings'." }, 400);
   } catch (error) {
     console.error("Highlightly sync failed:", error);
     return jsonResponse(
@@ -147,6 +150,124 @@ async function syncUpcoming(startDateValue: unknown, daysValue: unknown) {
     dates.push({ date, scanned: allMatches.length, europeanMatches: europeanMatches.length });
   }
   return { mode: "upcoming", startDate, days, dates };
+}
+
+async function syncStandings(leagueIdsValue: unknown) {
+  const targets = leagueIdsValue === undefined
+    ? await activeCompetitionsForStandings()
+    : await selectedCompetitionsForStandings(validateLeagueIds(leagueIdsValue));
+  const results = [];
+
+  for (const target of targets) {
+    const url = new URL(`${HIGHLIGHTLY_BASE_URL}/standings`);
+    url.searchParams.set("leagueId", String(target.leagueId));
+    url.searchParams.set("season", String(target.season));
+    const payload = asObject(await highlightlyGet(url));
+    const league = asObject(payload.league);
+    const competition = await upsertCompetition({
+      external_id: String(target.leagueId),
+      name: stringOr(league.name, target.name),
+      country: target.country,
+      season: String(target.season),
+      logo_url: nullableString(league.logo),
+      updated_at: new Date().toISOString(),
+    });
+    let rows = 0;
+    for (const groupValue of array(payload.groups)) {
+      const group = asObject(groupValue);
+      for (const standingValue of array(group.standings)) {
+        const standing = asObject(standingValue);
+        const team = asObject(standing.team);
+        const externalTeamId = numberOrNull(team.id);
+        const position = numberOrNull(standing.position);
+        if (externalTeamId === null || position === null || position < 1) continue;
+        const localTeam = await upsertTeam(team);
+        const total = asObject(standing.total);
+        const home = asObject(standing.home);
+        const away = asObject(standing.away);
+        const { error } = await supabase.from("league_standings").upsert({
+          competition_id: competition.id,
+          team_id: localTeam.id,
+          season: target.season,
+          group_name: stringOr(group.name, ""),
+          position,
+          points: numberOrNull(standing.points) ?? 0,
+          games: numberOrNull(total.games) ?? 0,
+          wins: numberOrNull(total.wins) ?? 0,
+          draws: numberOrNull(total.draws) ?? 0,
+          losses: numberOrNull(total.loses) ?? 0,
+          goals_for: numberOrNull(total.scoredGoals) ?? 0,
+          goals_against: numberOrNull(total.receivedGoals) ?? 0,
+          home_stats: home,
+          away_stats: away,
+          updated_at: new Date().toISOString(),
+        }, { onConflict: "competition_id,team_id,season,group_name" });
+        if (error) throw error;
+        rows++;
+      }
+    }
+    results.push({ leagueId: target.leagueId, season: target.season, rows });
+  }
+  return { mode: "standings", competitions: results };
+}
+
+async function selectedCompetitionsForStandings(leagueIds: number[]) {
+  const { data, error } = await supabase
+    .from("competitions")
+    .select("external_id,name,country,season")
+    .in("external_id", leagueIds.map(String));
+  if (error) throw error;
+  const targets = array(data).map((value) => {
+    const competition = asObject(value);
+    const leagueId = numberOrNull(competition.external_id);
+    const season = numberOrNull(competition.season);
+    if (leagueId === null || season === null) return null;
+    return {
+      leagueId,
+      season,
+      name: stringOr(competition.name, `Competition ${leagueId}`),
+      country: stringOr(competition.country, "Europe"),
+    };
+  }).filter((value) => value !== null);
+  return targets;
+}
+
+async function activeCompetitionsForStandings() {
+  const today = parisDateToday();
+  const { data, error } = await supabase
+    .from("matches")
+    .select("competition:competitions!inner(external_id,name,country,season)")
+    .gte("kickoff_at", `${addDays(today, -60)}T00:00:00Z`)
+    .lte("kickoff_at", `${addDays(today, 30)}T23:59:59Z`)
+    .neq("status", "cancelled")
+    .limit(5000);
+  if (error) throw error;
+  const unique = new Map<string, JsonObject>();
+  for (const rowValue of array(data)) {
+    const row = asObject(rowValue);
+    const competition = asObject(row.competition);
+    const leagueId = numberOrNull(competition.external_id);
+    const season = numberOrNull(competition.season);
+    if (leagueId === null || season === null) continue;
+    unique.set(`${leagueId}:${season}`, {
+      leagueId,
+      season,
+      name: stringOr(competition.name, `Competition ${leagueId}`),
+      country: stringOr(competition.country, "Europe"),
+    });
+  }
+  return [...unique.values()];
+}
+
+function validateLeagueIds(value: unknown) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 40) {
+    throw new SyncRequestError("leagueIds must contain between 1 and 40 IDs.");
+  }
+  const ids = value.map(numberOrNull);
+  if (ids.some((id) => id === null || id <= 0) || new Set(ids).size !== ids.length) {
+    throw new SyncRequestError("leagueIds must be unique positive numbers.");
+  }
+  return ids as number[];
 }
 
 async function matchesOnDate(date: string): Promise<JsonObject[]> {
