@@ -1,0 +1,443 @@
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const HIGHLIGHTLY_BASE_URL = "https://soccer.highlightly.net";
+const LEAGUES = [
+  { id: 33973, name: "Premier League", country: "England" },
+  { id: 52695, name: "Ligue 1", country: "France" },
+  { id: 119924, name: "La Liga", country: "Spain" },
+  { id: 115669, name: "Serie A", country: "Italy" },
+] as const;
+const ALLOWED_LEAGUE_IDS = new Set(LEAGUES.map((league) => league.id));
+const MAX_MATCH_IDS_PER_CALL = 4;
+
+type JsonObject = Record<string, unknown>;
+
+class SyncRequestError extends Error {}
+
+const supabaseUrl = Deno.env.get("SUPABASE_URL");
+const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+const highlightlyKey = Deno.env.get("HIGHLIGHTLY_API_KEY");
+
+if (!supabaseUrl || !serviceRoleKey || !highlightlyKey) {
+  throw new Error("Missing required server environment configuration.");
+}
+
+const supabase = createClient(supabaseUrl, serviceRoleKey, {
+  auth: { persistSession: false, autoRefreshToken: false },
+});
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+Deno.serve(async (request) => {
+  if (request.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+  if (request.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed." }, 405);
+  }
+  if (!hasServiceRoleJwt(request.headers.get("authorization"))) {
+    return jsonResponse({ error: "Service role authorization required." }, 401);
+  }
+
+  try {
+    const body = await request.json() as JsonObject;
+    if (body.mode === "date") {
+      return jsonResponse(await syncDate(body.date));
+    }
+    if (body.mode === "match_ids") {
+      return jsonResponse(await syncMatchIds(body.matchIds, body.includeBoxScore));
+    }
+    return jsonResponse({ error: "mode must be 'date' or 'match_ids'." }, 400);
+  } catch (error) {
+    console.error("Highlightly sync failed:", error);
+    return jsonResponse(
+      { error: safeErrorMessage(error) },
+      error instanceof SyncRequestError ? 400 : 502,
+    );
+  }
+});
+
+function hasServiceRoleJwt(authorization: string | null): boolean {
+  if (!authorization?.startsWith("Bearer ")) return false;
+  const token = authorization.slice("Bearer ".length);
+  const payload = token.split(".")[1];
+  if (!payload) return false;
+  try {
+    let normalized = payload.replaceAll("-", "+").replaceAll("_", "/");
+    normalized += "=".repeat((4 - normalized.length % 4) % 4);
+    const claims = JSON.parse(atob(normalized)) as JsonObject;
+    return claims.role === "service_role";
+  } catch {
+    return false;
+  }
+}
+
+async function syncDate(value: unknown) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new SyncRequestError("date must use YYYY-MM-DD format.");
+  }
+  const parsedDate = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== value) {
+    throw new SyncRequestError("date is invalid.");
+  }
+
+  const result = [];
+  for (const league of LEAGUES) {
+    const url = new URL(`${HIGHLIGHTLY_BASE_URL}/matches`);
+    url.searchParams.set("leagueId", String(league.id));
+    url.searchParams.set("date", value);
+    url.searchParams.set("timezone", "Europe/Paris");
+    url.searchParams.set("limit", "100");
+    url.searchParams.set("offset", "0");
+
+    const envelope = asObject(await highlightlyGet(url));
+    const matches = Array.isArray(envelope.data) ? envelope.data : [];
+    const totalCount = numberOrNull(asObject(envelope.pagination).totalCount);
+    if (totalCount !== null && totalCount > matches.length) {
+      throw new SyncRequestError(
+        `League ${league.id} returned more than one page for ${value}; refusing an incomplete sync.`,
+      );
+    }
+
+    let upserted = 0;
+    for (const match of matches) {
+      await upsertMatchSummary(asObject(match));
+      upserted++;
+    }
+    result.push({ leagueId: league.id, matchCount: upserted });
+  }
+  return { mode: "date", date: value, leagues: result };
+}
+
+async function syncMatchIds(value: unknown, includeBoxScoreValue: unknown) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_MATCH_IDS_PER_CALL) {
+    throw new SyncRequestError(`matchIds must contain between 1 and ${MAX_MATCH_IDS_PER_CALL} IDs.`);
+  }
+  const matchIds = [...new Set(value.map((item) => String(item)))];
+  if (matchIds.length !== value.length || matchIds.some((id) => !/^\d{1,15}$/.test(id))) {
+    throw new SyncRequestError("matchIds must be unique numeric Highlightly IDs.");
+  }
+  const includeBoxScore = includeBoxScoreValue === true;
+  const result = [];
+
+  for (const matchId of matchIds) {
+    const detailPayload = await highlightlyGet(`${HIGHLIGHTLY_BASE_URL}/matches/${matchId}`);
+    const detail = unwrapObject(detailPayload);
+    const leagueId = numberOrNull(asObject(detail.league).id);
+    if (leagueId === null || !ALLOWED_LEAGUE_IDS.has(leagueId)) {
+      throw new SyncRequestError(`Match ${matchId} does not belong to one of the four pilot leagues.`);
+    }
+
+    const dbMatch = await upsertMatchSummary(detail);
+    await upsertTeamStatistics(dbMatch.id, detail.statistics);
+    await upsertEvents(dbMatch.id, detail.events);
+
+    let playerCount = 0;
+    if (includeBoxScore) {
+      const boxScore = await highlightlyGet(`${HIGHLIGHTLY_BASE_URL}/box-score/${matchId}`);
+      playerCount = await upsertBoxScore(dbMatch.id, boxScore);
+    }
+    result.push({ matchId, leagueId, events: array(detail.events).length, players: playerCount });
+  }
+  return { mode: "match_ids", includeBoxScore, matches: result };
+}
+
+async function upsertMatchSummary(match: JsonObject) {
+  const league = asObject(match.league);
+  const home = asObject(match.homeTeam);
+  const away = asObject(match.awayTeam);
+  const state = asObject(match.state);
+  const leagueId = numberOrNull(league.id);
+  const homeId = numberOrNull(home.id);
+  const awayId = numberOrNull(away.id);
+  const kickoffAt = typeof match.date === "string" ? new Date(match.date) : null;
+
+  if (leagueId === null || homeId === null || awayId === null || !kickoffAt || Number.isNaN(kickoffAt.getTime())) {
+    throw new Error("Highlightly match is missing a league, team ID, or valid kickoff date.");
+  }
+  if (!ALLOWED_LEAGUE_IDS.has(leagueId)) {
+    throw new SyncRequestError(`League ${leagueId} is outside the pilot allowlist.`);
+  }
+
+  const pilotLeague = LEAGUES.find((item) => item.id === leagueId)!;
+  const competition = await upsertCompetition({
+    external_id: String(leagueId),
+    name: stringOr(league.name, pilotLeague.name),
+    country: stringOr(asObject(match.country).name, pilotLeague.country),
+    season: league.season == null ? null : String(league.season),
+    logo_url: nullableString(league.logo),
+    updated_at: new Date().toISOString(),
+  });
+  const homeTeam = await upsertTeam(home);
+  const awayTeam = await upsertTeam(away);
+  const score = parseScore(asObject(state.score).current);
+  const status = matchStatus(state.description);
+
+  const { data, error } = await supabase
+    .from("matches")
+    .upsert({
+      external_id: String(match.id),
+      competition_id: competition.id,
+      home_team_id: homeTeam.id,
+      away_team_id: awayTeam.id,
+      kickoff_at: kickoffAt.toISOString(),
+      status,
+      home_score: score?.home ?? null,
+      away_score: score?.away ?? null,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: "external_id" })
+    .select("id")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+async function upsertCompetition(row: JsonObject) {
+  const { data, error } = await supabase
+    .from("competitions")
+    .upsert(row, { onConflict: "external_id" })
+    .select("id")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+async function upsertTeam(team: JsonObject) {
+  const externalId = numberOrNull(team.id);
+  if (externalId === null) throw new Error("Highlightly team has no numeric ID.");
+  const { data, error } = await supabase
+    .from("teams")
+    .upsert({
+      external_id: String(externalId),
+      name: stringOr(team.name, `Team ${externalId}`),
+      logo_url: nullableString(team.logo),
+      updated_at: new Date().toISOString(),
+    }, { onConflict: "external_id" })
+    .select("id")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+async function upsertPlayer(player: JsonObject) {
+  const externalId = numberOrNull(player.id);
+  if (externalId === null || externalId <= 0) return null;
+  const fullName = stringOr(player.fullName, stringOr(player.name, `Player ${externalId}`));
+  const { data, error } = await supabase
+    .from("players")
+    .upsert({
+      external_id: String(externalId),
+      full_name: fullName,
+      position: nullableString(player.position),
+      photo_url: nullableString(player.logo),
+      updated_at: new Date().toISOString(),
+    }, { onConflict: "external_id" })
+    .select("id")
+    .single();
+  if (error) throw error;
+  return data.id as string;
+}
+
+async function upsertTeamStatistics(matchId: string, value: unknown) {
+  const rows = [];
+  for (const entryValue of array(value)) {
+    const entry = asObject(entryValue);
+    const team = asObject(entry.team);
+    const externalTeamId = numberOrNull(team.id);
+    if (externalTeamId === null) continue;
+    const localTeam = await upsertTeam(team);
+    const rawStats: JsonObject = {};
+    for (const statisticValue of array(entry.statistics)) {
+      const statistic = asObject(statisticValue);
+      const label = stringOr(statistic.displayName, "");
+      if (label) rawStats[label] = statistic.value ?? null;
+    }
+    rows.push({
+      match_id: matchId,
+      team_id: localTeam.id,
+      possession: statNumber(rawStats, ["possession", "possession %"]),
+      shots: statNumber(rawStats, ["total shots", "shots"]),
+      shots_on_target: statNumber(rawStats, ["shots on target"]),
+      goals: statNumber(rawStats, ["goals"]),
+      goals_conceded: statNumber(rawStats, ["goals conceded"]),
+      xg: statNumber(rawStats, ["expected goals", "xg"]),
+      raw_stats: rawStats,
+      updated_at: new Date().toISOString(),
+    });
+  }
+  if (rows.length === 0) return;
+  const { error } = await supabase
+    .from("team_match_stats")
+    .upsert(rows, { onConflict: "match_id,team_id" });
+  if (error) throw error;
+}
+
+async function upsertEvents(matchId: string, value: unknown) {
+  const rows = [];
+  for (const itemValue of array(value)) {
+    const item = asObject(itemValue);
+    const team = asObject(item.team);
+    const teamId = numberOrNull(team.id);
+    const playerId = numberOrNull(item.playerId);
+    const assistingPlayerId = numberOrNull(item.assistingPlayerId);
+    const localTeam = teamId === null ? null : await upsertTeam(team);
+    const localPlayer = playerId === null || playerId <= 0
+      ? null
+      : await upsertPlayer({ id: playerId, name: item.player });
+    const localAssist = assistingPlayerId === null || assistingPlayerId <= 0
+      ? null
+      : await upsertPlayer({ id: assistingPlayerId, name: item.assist });
+    const fingerprint = await sha256(JSON.stringify(item));
+    rows.push({
+      match_id: matchId,
+      external_fingerprint: fingerprint,
+      team_id: localTeam?.id ?? null,
+      player_id: localPlayer,
+      assisting_player_id: localAssist,
+      event_time: stringOr(item.time, "?"),
+      event_type: stringOr(item.type, "Unknown"),
+      player_name: nullableString(item.player),
+      assisting_player_name: nullableString(item.assist),
+      substituted_player_name: nullableString(item.substituted),
+      raw_payload: item,
+      updated_at: new Date().toISOString(),
+    });
+  }
+  if (rows.length === 0) return;
+  const { error } = await supabase
+    .from("match_events")
+    .upsert(rows, { onConflict: "match_id,external_fingerprint" });
+  if (error) throw error;
+}
+
+async function upsertBoxScore(matchId: string, value: unknown) {
+  const teams = Array.isArray(value) ? value : [];
+  const rows = [];
+  for (const teamValue of teams) {
+    const teamBox = asObject(teamValue);
+    for (const playerValue of array(teamBox.players)) {
+      const player = asObject(playerValue);
+      const playerId = await upsertPlayer(player);
+      if (!playerId) continue;
+      const stats = asObject(player.statistics);
+      rows.push({
+        match_id: matchId,
+        player_id: playerId,
+        minutes_played: numberOrNull(player.minutesPlayed),
+        goals: numberOrNull(stats.goalsScored) ?? 0,
+        assists: numberOrNull(stats.assists) ?? 0,
+        rating: numericString(player.matchRating),
+        raw_stats: { ...stats, position: player.position ?? null, shirtNumber: player.shirtNumber ?? null },
+        updated_at: new Date().toISOString(),
+      });
+    }
+  }
+  if (rows.length === 0) return 0;
+  const { error } = await supabase
+    .from("player_match_stats")
+    .upsert(rows, { onConflict: "match_id,player_id" });
+  if (error) throw error;
+  return rows.length;
+}
+
+async function highlightlyGet(input: string | URL): Promise<unknown> {
+  const response = await fetch(input, {
+    headers: { "x-rapidapi-key": highlightlyKey! },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) {
+    throw new Error(`Highlightly request failed with HTTP ${response.status}.`);
+  }
+  return await response.json();
+}
+
+async function sha256(value: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function parseScore(value: unknown): { home: number; away: number } | null {
+  if (typeof value !== "string") return null;
+  const match = value.match(/^\s*(\d+)\s*[-:]\s*(\d+)\s*$/);
+  return match ? { home: Number(match[1]), away: Number(match[2]) } : null;
+}
+
+function matchStatus(value: unknown) {
+  const state = typeof value === "string" ? value.toLowerCase() : "";
+  if (["first half", "second half", "half time", "extra time", "break time", "penalties", "in progress", "interrupted"].includes(state)) return "live";
+  if (["finished", "finished after penalties", "finished after extra time", "awarded"].includes(state)) return "finished";
+  if (state === "postponed") return "postponed";
+  if (state === "cancelled") return "cancelled";
+  return "scheduled";
+}
+
+function statNumber(stats: JsonObject, aliases: string[]) {
+  const wanted = new Set(aliases.map(normalizeLabel));
+  for (const [label, value] of Object.entries(stats)) {
+    const normalized = normalizeLabel(label);
+    if (
+      wanted.has(normalized) ||
+      [...wanted].some((alias) => alias.length > 3 && normalized.includes(alias))
+    ) return numberOrNull(value);
+  }
+  return null;
+}
+
+function normalizeLabel(value: string) {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function numericString(value: unknown) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function numberOrNull(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function stringOr(value: unknown, fallback: string) {
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : fallback;
+}
+
+function nullableString(value: unknown) {
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+}
+
+function asObject(value: unknown): JsonObject {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as JsonObject
+    : {};
+}
+
+function array(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function unwrapObject(value: unknown): JsonObject {
+  if (Array.isArray(value)) return asObject(value[0]);
+  return asObject(value);
+}
+
+function safeErrorMessage(error: unknown) {
+  if (error instanceof Error) return error.message;
+  return "Unexpected synchronization error.";
+}
+
+function jsonResponse(body: JsonObject, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
