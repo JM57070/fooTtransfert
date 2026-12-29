@@ -1,7 +1,17 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
 
-void main() {
-  runApp(const FooTransfertApp());
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'supabase_config.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Supabase.initialize(
+    url: SupabaseConfig.url,
+    publishableKey: SupabaseConfig.publishableKey,
+  );
+  runApp(FooTransfertApp(client: Supabase.instance.client));
 }
 
 class AppColors {
@@ -15,7 +25,9 @@ class AppColors {
 }
 
 class FooTransfertApp extends StatelessWidget {
-  const FooTransfertApp({super.key});
+  const FooTransfertApp({super.key, required this.client});
+
+  final SupabaseClient client;
 
   @override
   Widget build(BuildContext context) {
@@ -53,7 +65,7 @@ class FooTransfertApp extends StatelessWidget {
           ),
         ),
       ),
-      home: const AppShell(),
+      home: AppShell(client: client),
     );
   }
 }
@@ -73,7 +85,9 @@ class _Destination {
 }
 
 class AppShell extends StatefulWidget {
-  const AppShell({super.key});
+  const AppShell({super.key, required this.client});
+
+  final SupabaseClient client;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -93,10 +107,10 @@ class _AppShellState extends State<AppShell> {
         final wide = constraints.maxWidth >= 900;
         final pages = [
           HomePage(onOpenMatches: () => _selectTab(1)),
-          const MatchesPage(),
+          MatchesPage(client: widget.client),
           const TransfersPage(),
           const StatisticsPage(),
-          const ProfilePage(),
+          ProfilePage(client: widget.client),
         ];
 
         if (wide) {
@@ -179,14 +193,19 @@ class _TopBar extends StatelessWidget {
           const Spacer(),
           IconButton(
             tooltip: 'Notifications',
-            onPressed: () => _showMessage(context, 'Aucune nouvelle notification.'),
+            onPressed: () =>
+                _showMessage(context, 'Aucune nouvelle notification.'),
             icon: const Icon(Icons.notifications_none_rounded),
           ),
           const SizedBox(width: 8),
           const CircleAvatar(
             radius: 17,
             backgroundColor: AppColors.raised,
-            child: Icon(Icons.person_outline_rounded, size: 19, color: AppColors.green),
+            child: Icon(
+              Icons.person_outline_rounded,
+              size: 19,
+              color: AppColors.green,
+            ),
           ),
         ],
       ),
@@ -210,13 +229,24 @@ class _Brand extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
             color: AppColors.surface,
           ),
-          child: const Icon(Icons.sports_soccer_rounded, color: AppColors.green, size: 23),
+          child: const Icon(
+            Icons.sports_soccer_rounded,
+            color: AppColors.green,
+            size: 23,
+          ),
         ),
         const SizedBox(width: 10),
-        const Text('Foo', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+        const Text(
+          'Foo',
+          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+        ),
         const Text(
           'Transfert',
-          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.green),
+          style: TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.w800,
+            color: AppColors.green,
+          ),
         ),
       ],
     );
@@ -321,7 +351,11 @@ class HomePage extends StatelessWidget {
         const SizedBox(height: 22),
         _FeaturedMatch(onOpenMatches: onOpenMatches),
         const SizedBox(height: 28),
-        _SectionHeading(title: 'À suivre aujourd’hui', action: 'Tous les matchs', onTap: onOpenMatches),
+        _SectionHeading(
+          title: 'À suivre aujourd’hui',
+          action: 'Tous les matchs',
+          onTap: onOpenMatches,
+        ),
         const SizedBox(height: 12),
         const MatchCard(
           league: 'Premier League',
@@ -378,30 +412,52 @@ class _FeaturedMatch extends StatelessWidget {
             children: [
               const _LiveBadge(label: 'À LA UNE'),
               const Spacer(),
-              Text('Ligue des Champions', style: TextStyle(color: AppColors.muted, fontSize: 12)),
+              Text(
+                'Ligue des Champions',
+                style: TextStyle(color: AppColors.muted, fontSize: 12),
+              ),
             ],
           ),
           const SizedBox(height: 22),
           Row(
             children: [
-              const Expanded(child: _TeamColumn(code: 'PSG', name: 'Paris SG')),
+              const Expanded(
+                child: _TeamColumn(code: 'PSG', name: 'Paris SG'),
+              ),
               Column(
                 children: [
-                  Text('DEMAIN · 21:00', style: TextStyle(color: AppColors.muted, fontSize: 10)),
+                  Text(
+                    'DEMAIN · 21:00',
+                    style: TextStyle(color: AppColors.muted, fontSize: 10),
+                  ),
                   const SizedBox(height: 8),
                   const Text(
                     'VS',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.muted),
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.muted,
+                    ),
                   ),
                 ],
               ),
-              const Expanded(child: _TeamColumn(code: 'RMA', name: 'Real Madrid', alignEnd: true)),
+              const Expanded(
+                child: _TeamColumn(
+                  code: 'RMA',
+                  name: 'Real Madrid',
+                  alignEnd: true,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 21),
           Row(
             children: [
-              const Icon(Icons.auto_awesome_rounded, color: AppColors.green, size: 17),
+              const Icon(
+                Icons.auto_awesome_rounded,
+                color: AppColors.green,
+                size: 17,
+              ),
               const SizedBox(width: 8),
               const Expanded(
                 child: Text(
@@ -409,7 +465,10 @@ class _FeaturedMatch extends StatelessWidget {
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                 ),
               ),
-              Text('1  ·  N  ·  2', style: TextStyle(color: AppColors.muted, fontSize: 11)),
+              Text(
+                '1  ·  N  ·  2',
+                style: TextStyle(color: AppColors.muted, fontSize: 11),
+              ),
             ],
           ),
           const SizedBox(height: 10),
@@ -431,7 +490,11 @@ class _FeaturedMatch extends StatelessWidget {
 }
 
 class _TeamColumn extends StatelessWidget {
-  const _TeamColumn({required this.code, required this.name, this.alignEnd = false});
+  const _TeamColumn({
+    required this.code,
+    required this.name,
+    this.alignEnd = false,
+  });
   final String code;
   final String name;
   final bool alignEnd;
@@ -439,18 +502,25 @@ class _TeamColumn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Column(
-      crossAxisAlignment: alignEnd ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      crossAxisAlignment: alignEnd
+          ? CrossAxisAlignment.end
+          : CrossAxisAlignment.start,
       children: [
         _TeamBadge(code: code, large: true),
         const SizedBox(height: 8),
-        Text(name, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+        Text(
+          name,
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+        ),
       ],
     );
   }
 }
 
 class MatchesPage extends StatefulWidget {
-  const MatchesPage({super.key});
+  const MatchesPage({super.key, required this.client});
+
+  final SupabaseClient client;
 
   @override
   State<MatchesPage> createState() => _MatchesPageState();
@@ -459,55 +529,207 @@ class MatchesPage extends StatefulWidget {
 class _MatchesPageState extends State<MatchesPage> {
   String _filter = 'Aujourd’hui';
   final Set<String> _favorites = {};
+  late Future<_MatchesData> _matchesFuture;
+  StreamSubscription<AuthState>? _authSubscription;
+
+  @override
+  void initState() {
+    super.initState();
+    _matchesFuture = _loadMatches();
+    _authSubscription = widget.client.auth.onAuthStateChange.listen((_) {
+      if (mounted) setState(() => _matchesFuture = _loadMatches());
+    });
+  }
+
+  @override
+  void dispose() {
+    _authSubscription?.cancel();
+    super.dispose();
+  }
+
+  Future<_MatchesData> _loadMatches() async {
+    final rows = await widget.client
+        .from('matches')
+        .select(
+          'id,kickoff_at,'
+          'competition:competitions(name),'
+          'home_team:teams!matches_home_team_id_fkey(name,short_name),'
+          'away_team:teams!matches_away_team_id_fkey(name,short_name),'
+          'predictions(market,pick,confidence,model_version,computed_at)',
+        )
+        .gte('kickoff_at', DateTime.now().toUtc().toIso8601String())
+        .neq('status', 'cancelled')
+        .order('kickoff_at')
+        .limit(500);
+
+    final matches = rows
+        .map((row) => Match.fromSupabase(Map<String, dynamic>.from(row)))
+        .toList();
+    final user = widget.client.auth.currentUser;
+    final favoriteIds = <String>{};
+
+    if (user != null && matches.isNotEmpty) {
+      final favoriteRows = await widget.client
+          .from('favorite_matches')
+          .select('match_id')
+          .eq('user_id', user.id);
+      favoriteIds.addAll(favoriteRows.map((row) => row['match_id'] as String));
+    }
+
+    _favorites
+      ..clear()
+      ..addAll(favoriteIds);
+    return _MatchesData(matches: matches);
+  }
+
+  Future<void> _toggleFavorite(Match match) async {
+    final user = widget.client.auth.currentUser;
+    final matchId = match.id;
+    if (user == null) {
+      _showMessage(context, 'Connecte-toi pour enregistrer un favori.');
+      return;
+    }
+    if (matchId == null) return;
+
+    final wasFavorite = _favorites.contains(matchId);
+    try {
+      if (wasFavorite) {
+        await widget.client
+            .from('favorite_matches')
+            .delete()
+            .eq('user_id', user.id)
+            .eq('match_id', matchId);
+      } else {
+        await widget.client.from('favorite_matches').insert({
+          'user_id': user.id,
+          'match_id': matchId,
+        });
+      }
+      if (mounted) {
+        setState(() {
+          if (wasFavorite) {
+            _favorites.remove(matchId);
+          } else {
+            _favorites.add(matchId);
+          }
+        });
+      }
+    } on PostgrestException catch (error) {
+      if (mounted) {
+        _showMessage(
+          context,
+          'Impossible de modifier le favori : ${error.message}',
+        );
+      }
+    } on Exception catch (error) {
+      if (mounted) {
+        _showMessage(context, 'Erreur réseau : $error');
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final matches = _filter == 'Favoris'
-        ? demoMatches.where((match) => _favorites.contains(match.homeCode)).toList()
-        : demoMatches;
     return _PageScaffold(
       children: [
         const _PageHeading(
           eyebrow: 'CALENDRIER',
           title: 'Les matchs',
-          subtitle: 'Les affiches à venir et leurs tendances statistiques.',
+          subtitle: 'Rencontres et pronostics publiés depuis FooTransfert.',
         ),
         const SizedBox(height: 20),
         _FilterChips(
-          values: const ['Aujourd’hui', 'Demain', 'Favoris'],
+          values: const ['Aujourd’hui', 'Demain', 'À venir', 'Favoris'],
           selected: _filter,
           onSelected: (value) => setState(() => _filter = value),
         ),
         const SizedBox(height: 18),
-        if (matches.isEmpty)
-          const _EmptyState(
-            icon: Icons.star_border_rounded,
-            title: 'Aucun match favori',
-            description: 'Touchez l’étoile d’un match pour le retrouver ici.',
-          )
-        else
-          for (final match in matches)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: MatchCard(
-                league: match.league,
-                time: match.time,
-                home: match.home,
-                away: match.away,
-                homeCode: match.homeCode,
-                awayCode: match.awayCode,
-                probability: match.probability,
-                favorite: _favorites.contains(match.homeCode),
-                onFavorite: () => setState(() {
-                  if (!_favorites.add(match.homeCode)) _favorites.remove(match.homeCode);
-                }),
-              ),
-            ),
+        FutureBuilder<_MatchesData>(
+          future: _matchesFuture,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(28),
+                  child: CircularProgressIndicator(color: AppColors.green),
+                ),
+              );
+            }
+            if (snapshot.hasError) {
+              return _EmptyState(
+                icon: Icons.cloud_off_rounded,
+                title: 'Impossible de charger les matchs',
+                description: '${snapshot.error}',
+              );
+            }
+
+            final data = snapshot.data!;
+            final today = DateTime.now();
+            final targetDate = _filter == 'Demain'
+                ? today.add(const Duration(days: 1))
+                : today;
+            final matches = data.matches.where((match) {
+              if (_filter == 'Favoris') {
+                return match.id != null && _favorites.contains(match.id);
+              }
+              final kickoff = match.kickoffAt;
+              if (_filter == 'À venir') {
+                return kickoff != null && kickoff.isAfter(today);
+              }
+              return kickoff != null &&
+                  kickoff.year == targetDate.year &&
+                  kickoff.month == targetDate.month &&
+                  kickoff.day == targetDate.day;
+            }).toList();
+
+            if (matches.isEmpty) {
+              final isFavorites = _filter == 'Favoris';
+              return _EmptyState(
+                icon: isFavorites
+                    ? Icons.star_border_rounded
+                    : Icons.sports_soccer_rounded,
+                title: isFavorites
+                    ? 'Aucun match favori'
+                    : 'Aucun match publié pour cette date',
+                description: isFavorites
+                    ? 'Connecte-toi et touche l’étoile d’un match pour le retrouver ici.'
+                    : 'Les rencontres apparaîtront ici dès que les données sportives seront ajoutées.',
+              );
+            }
+
+            return Column(
+              children: [
+                for (final match in matches)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: MatchCard(
+                      league: match.league,
+                      time: match.time,
+                      home: match.home,
+                      away: match.away,
+                      homeCode: match.homeCode,
+                      awayCode: match.awayCode,
+                      probability: match.probability,
+                      favorite:
+                          match.id != null && _favorites.contains(match.id),
+                      onFavorite: () => _toggleFavorite(match),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
         const SizedBox(height: 10),
         const _DemoNotice(),
       ],
     );
   }
+}
+
+class _MatchesData {
+  const _MatchesData({required this.matches});
+
+  final List<Match> matches;
 }
 
 class MatchCard extends StatelessWidget {
@@ -542,18 +764,33 @@ class MatchCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(Icons.sports_soccer_rounded, size: 15, color: AppColors.green),
+              const Icon(
+                Icons.sports_soccer_rounded,
+                size: 15,
+                color: AppColors.green,
+              ),
               const SizedBox(width: 7),
               Expanded(
-                child: Text(league, style: TextStyle(color: AppColors.muted, fontSize: 12)),
+                child: Text(
+                  league,
+                  style: TextStyle(color: AppColors.muted, fontSize: 12),
+                ),
               ),
-              Text(time, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+              Text(
+                time,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
               if (onFavorite != null) ...[
                 const SizedBox(width: 8),
                 IconButton(
                   visualDensity: VisualDensity.compact,
                   onPressed: onFavorite,
-                  tooltip: favorite ? 'Retirer des favoris' : 'Ajouter aux favoris',
+                  tooltip: favorite
+                      ? 'Retirer des favoris'
+                      : 'Ajouter aux favoris',
                   icon: Icon(
                     favorite ? Icons.star_rounded : Icons.star_border_rounded,
                     color: favorite ? AppColors.green : AppColors.muted,
@@ -565,22 +802,36 @@ class MatchCard extends StatelessWidget {
           const SizedBox(height: 12),
           Row(
             children: [
-              Expanded(child: _TeamLine(code: homeCode, name: home)),
+              Expanded(
+                child: _TeamLine(code: homeCode, name: home),
+              ),
               const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 8),
-                child: Text('VS', style: TextStyle(color: AppColors.muted, fontSize: 11)),
+                child: Text(
+                  'VS',
+                  style: TextStyle(color: AppColors.muted, fontSize: 11),
+                ),
               ),
-              Expanded(child: _TeamLine(code: awayCode, name: away, alignEnd: true)),
+              Expanded(
+                child: _TeamLine(code: awayCode, name: away, alignEnd: true),
+              ),
             ],
           ),
           const SizedBox(height: 14),
           Row(
             children: [
-              Text('Tendance 1 · N · 2', style: TextStyle(color: AppColors.muted, fontSize: 11)),
+              Text(
+                'Tendance 1 · N · 2',
+                style: TextStyle(color: AppColors.muted, fontSize: 11),
+              ),
               const Spacer(),
               Text(
                 probability,
-                style: const TextStyle(color: AppColors.green, fontSize: 11, fontWeight: FontWeight.w700),
+                style: const TextStyle(
+                  color: AppColors.green,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ],
           ),
@@ -591,7 +842,11 @@ class MatchCard extends StatelessWidget {
 }
 
 class _TeamLine extends StatelessWidget {
-  const _TeamLine({required this.code, required this.name, this.alignEnd = false});
+  const _TeamLine({
+    required this.code,
+    required this.name,
+    this.alignEnd = false,
+  });
   final String code;
   final String name;
   final bool alignEnd;
@@ -609,7 +864,9 @@ class _TeamLine extends StatelessWidget {
       ),
     );
     return Row(
-      mainAxisAlignment: alignEnd ? MainAxisAlignment.end : MainAxisAlignment.start,
+      mainAxisAlignment: alignEnd
+          ? MainAxisAlignment.end
+          : MainAxisAlignment.start,
       children: alignEnd
           ? [nameWidget, const SizedBox(width: 8), badge]
           : [badge, const SizedBox(width: 8), nameWidget],
@@ -656,7 +913,8 @@ class TransfersPage extends StatelessWidget {
         const _PageHeading(
           eyebrow: 'MERCATO',
           title: 'Ça bouge.',
-          subtitle: 'Suivez les mouvements et estimez leur impact sur le terrain.',
+          subtitle:
+              'Suivez les mouvements et estimez leur impact sur le terrain.',
         ),
         const SizedBox(height: 18),
         const _TransferSummary(),
@@ -698,9 +956,15 @@ class _TransferSummary extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Fenêtre de transferts', style: TextStyle(fontWeight: FontWeight.w700)),
+                Text(
+                  'Fenêtre de transferts',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
                 SizedBox(height: 3),
-                Text('3 mouvements à analyser', style: TextStyle(color: AppColors.muted, fontSize: 12)),
+                Text(
+                  '3 mouvements à analyser',
+                  style: TextStyle(color: AppColors.muted, fontSize: 12),
+                ),
               ],
             ),
           ),
@@ -730,7 +994,11 @@ class TransferCard extends StatelessWidget {
                 backgroundColor: AppColors.raised,
                 child: Text(
                   transfer.initials,
-                  style: const TextStyle(color: AppColors.green, fontSize: 12, fontWeight: FontWeight.w800),
+                  style: const TextStyle(
+                    color: AppColors.green,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
               const SizedBox(width: 11),
@@ -738,18 +1006,28 @@ class TransferCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(transfer.player, style: const TextStyle(fontWeight: FontWeight.w800)),
+                    Text(
+                      transfer.player,
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
                     const SizedBox(height: 3),
                     Text(
                       '${transfer.position}  ·  ${transfer.date}',
-                      style: const TextStyle(color: AppColors.muted, fontSize: 11),
+                      style: const TextStyle(
+                        color: AppColors.muted,
+                        fontSize: 11,
+                      ),
                     ),
                   ],
                 ),
               ),
               Text(
                 transfer.fee,
-                style: const TextStyle(color: AppColors.green, fontWeight: FontWeight.w800, fontSize: 13),
+                style: const TextStyle(
+                  color: AppColors.green,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 13,
+                ),
               ),
             ],
           ),
@@ -759,7 +1037,11 @@ class TransferCard extends StatelessWidget {
               _ClubTag(name: transfer.from),
               const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 9),
-                child: Icon(Icons.arrow_forward_rounded, size: 16, color: AppColors.muted),
+                child: Icon(
+                  Icons.arrow_forward_rounded,
+                  size: 16,
+                  color: AppColors.muted,
+                ),
               ),
               _ClubTag(name: transfer.to, highlighted: true),
               const Spacer(),
@@ -774,17 +1056,27 @@ class TransferCard extends StatelessWidget {
             const SizedBox(height: 14),
             Row(
               children: [
-                const Icon(Icons.insights_rounded, size: 16, color: AppColors.green),
+                const Icon(
+                  Icons.insights_rounded,
+                  size: 16,
+                  color: AppColors.green,
+                ),
                 const SizedBox(width: 7),
                 Expanded(
                   child: Text(
                     'Impact estimé : ${transfer.impactLabel}',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
                 Text(
                   transfer.impactScore,
-                  style: const TextStyle(color: AppColors.green, fontWeight: FontWeight.w800),
+                  style: const TextStyle(
+                    color: AppColors.green,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ],
             ),
@@ -804,7 +1096,10 @@ class TransferCard extends StatelessWidget {
               alignment: Alignment.centerRight,
               child: TextButton(
                 onPressed: () => _showTransferDetails(context, transfer),
-                child: const Text('Voir l’impact', style: TextStyle(color: AppColors.green)),
+                child: const Text(
+                  'Voir l’impact',
+                  style: TextStyle(color: AppColors.green),
+                ),
               ),
             )
           else
@@ -834,9 +1129,15 @@ class _ClubTag extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         decoration: BoxDecoration(
-          color: highlighted ? AppColors.green.withValues(alpha: 0.1) : AppColors.raised,
+          color: highlighted
+              ? AppColors.green.withValues(alpha: 0.1)
+              : AppColors.raised,
           borderRadius: BorderRadius.circular(9),
-          border: Border.all(color: highlighted ? AppColors.green.withValues(alpha: 0.35) : AppColors.border),
+          border: Border.all(
+            color: highlighted
+                ? AppColors.green.withValues(alpha: 0.35)
+                : AppColors.border,
+          ),
         ),
         child: Text(
           name,
@@ -882,13 +1183,19 @@ class _TransferImpactSheet extends StatelessWidget {
               child: Container(
                 width: 38,
                 height: 4,
-                decoration: BoxDecoration(color: AppColors.border, borderRadius: BorderRadius.circular(4)),
+                decoration: BoxDecoration(
+                  color: AppColors.border,
+                  borderRadius: BorderRadius.circular(4),
+                ),
               ),
             ),
             const SizedBox(height: 22),
             const _LiveBadge(label: 'ANALYSE D’IMPACT'),
             const SizedBox(height: 12),
-            Text(transfer.player, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+            Text(
+              transfer.player,
+              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+            ),
             const SizedBox(height: 6),
             Text(
               '${transfer.from}  →  ${transfer.to}',
@@ -902,10 +1209,19 @@ class _TransferImpactSheet extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      const Expanded(child: Text('Effet estimé sur l’équipe', style: TextStyle(fontWeight: FontWeight.w700))),
+                      const Expanded(
+                        child: Text(
+                          'Effet estimé sur l’équipe',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
                       Text(
                         transfer.impactScore,
-                        style: const TextStyle(color: AppColors.green, fontSize: 20, fontWeight: FontWeight.w800),
+                        style: const TextStyle(
+                          color: AppColors.green,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ],
                   ),
@@ -922,7 +1238,11 @@ class _TransferImpactSheet extends StatelessWidget {
                   const SizedBox(height: 12),
                   Text(
                     transfer.analysis,
-                    style: const TextStyle(color: AppColors.muted, height: 1.5, fontSize: 13),
+                    style: const TextStyle(
+                      color: AppColors.muted,
+                      height: 1.5,
+                      fontSize: 13,
+                    ),
                   ),
                 ],
               ),
@@ -953,10 +1273,26 @@ class StatisticsPage extends StatelessWidget {
           spacing: 12,
           runSpacing: 12,
           children: [
-            _StatCard(label: 'Matchs analysés', value: '128', icon: Icons.sports_soccer_rounded),
-            _StatCard(label: 'Pronostics justes', value: '64%', icon: Icons.track_changes_rounded),
-            _StatCard(label: 'Transferts suivis', value: '36', icon: Icons.swap_horiz_rounded),
-            _StatCard(label: 'Tendance mercato', value: '+12%', icon: Icons.trending_up_rounded),
+            _StatCard(
+              label: 'Matchs analysés',
+              value: '128',
+              icon: Icons.sports_soccer_rounded,
+            ),
+            _StatCard(
+              label: 'Pronostics justes',
+              value: '64%',
+              icon: Icons.track_changes_rounded,
+            ),
+            _StatCard(
+              label: 'Transferts suivis',
+              value: '36',
+              icon: Icons.swap_horiz_rounded,
+            ),
+            _StatCard(
+              label: 'Tendance mercato',
+              value: '+12%',
+              icon: Icons.trending_up_rounded,
+            ),
           ],
         ),
         const SizedBox(height: 20),
@@ -965,9 +1301,15 @@ class StatisticsPage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Précision des tendances', style: TextStyle(fontWeight: FontWeight.w800)),
+              const Text(
+                'Précision des tendances',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
               const SizedBox(height: 4),
-              const Text('Exemple de progression sur 6 journées', style: TextStyle(color: AppColors.muted, fontSize: 12)),
+              const Text(
+                'Exemple de progression sur 6 journées',
+                style: TextStyle(color: AppColors.muted, fontSize: 12),
+              ),
               const SizedBox(height: 20),
               SizedBox(
                 height: 185,
@@ -989,7 +1331,11 @@ class StatisticsPage extends StatelessWidget {
         const SizedBox(height: 18),
         const _SectionHeading(title: 'Ligues les plus suivies'),
         const SizedBox(height: 12),
-        const _LeagueRow(name: 'Premier League', count: '42 matchs', value: 0.82),
+        const _LeagueRow(
+          name: 'Premier League',
+          count: '42 matchs',
+          value: 0.82,
+        ),
         const _LeagueRow(name: 'Ligue 1', count: '36 matchs', value: 0.66),
         const _LeagueRow(name: 'Liga', count: '28 matchs', value: 0.52),
         const SizedBox(height: 10),
@@ -1000,7 +1346,11 @@ class StatisticsPage extends StatelessWidget {
 }
 
 class _StatCard extends StatelessWidget {
-  const _StatCard({required this.label, required this.value, required this.icon});
+  const _StatCard({
+    required this.label,
+    required this.value,
+    required this.icon,
+  });
   final String label;
   final String value;
   final IconData icon;
@@ -1019,9 +1369,21 @@ class _StatCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(value, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                  Text(
+                    value,
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
                   const SizedBox(height: 2),
-                  Text(label, style: const TextStyle(color: AppColors.muted, fontSize: 11)),
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      color: AppColors.muted,
+                      fontSize: 11,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -1033,7 +1395,11 @@ class _StatCard extends StatelessWidget {
 }
 
 class _ChartBar extends StatelessWidget {
-  const _ChartBar({required this.label, required this.height, required this.value});
+  const _ChartBar({
+    required this.label,
+    required this.height,
+    required this.value,
+  });
   final String label;
   final double height;
   final String value;
@@ -1046,12 +1412,17 @@ class _ChartBar extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            Text(value, style: const TextStyle(color: AppColors.muted, fontSize: 9)),
+            Text(
+              value,
+              style: const TextStyle(color: AppColors.muted, fontSize: 9),
+            ),
             const SizedBox(height: 5),
             Container(
               height: height,
               decoration: BoxDecoration(
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(7)),
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(7),
+                ),
                 gradient: const LinearGradient(
                   begin: Alignment.bottomCenter,
                   end: Alignment.topCenter,
@@ -1060,7 +1431,10 @@ class _ChartBar extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 7),
-            Text(label, style: const TextStyle(color: AppColors.muted, fontSize: 10)),
+            Text(
+              label,
+              style: const TextStyle(color: AppColors.muted, fontSize: 10),
+            ),
           ],
         ),
       ),
@@ -1069,7 +1443,11 @@ class _ChartBar extends StatelessWidget {
 }
 
 class _LeagueRow extends StatelessWidget {
-  const _LeagueRow({required this.name, required this.count, required this.value});
+  const _LeagueRow({
+    required this.name,
+    required this.count,
+    required this.value,
+  });
   final String name;
   final String count;
   final double value;
@@ -1080,7 +1458,13 @@ class _LeagueRow extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 14),
       child: Row(
         children: [
-          Expanded(flex: 2, child: Text(name, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13))),
+          Expanded(
+            flex: 2,
+            child: Text(
+              name,
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+            ),
+          ),
           Expanded(
             flex: 3,
             child: ClipRRect(
@@ -1094,15 +1478,59 @@ class _LeagueRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 12),
-          Text(count, style: const TextStyle(color: AppColors.muted, fontSize: 11)),
+          Text(
+            count,
+            style: const TextStyle(color: AppColors.muted, fontSize: 11),
+          ),
         ],
       ),
     );
   }
 }
 
-class ProfilePage extends StatelessWidget {
-  const ProfilePage({super.key});
+class ProfilePage extends StatefulWidget {
+  const ProfilePage({super.key, required this.client});
+
+  final SupabaseClient client;
+
+  @override
+  State<ProfilePage> createState() => _ProfilePageState();
+}
+
+class _ProfilePageState extends State<ProfilePage> {
+  User? _user;
+  Future<Map<String, dynamic>?>? _profileFuture;
+  StreamSubscription<AuthState>? _authSubscription;
+
+  @override
+  void initState() {
+    super.initState();
+    _user = widget.client.auth.currentUser;
+    if (_user != null) _profileFuture = _loadProfile(_user!.id);
+    _authSubscription = widget.client.auth.onAuthStateChange.listen((state) {
+      final user = state.session?.user ?? widget.client.auth.currentUser;
+      if (mounted) {
+        setState(() {
+          _user = user;
+          _profileFuture = user == null ? null : _loadProfile(user.id);
+        });
+      }
+    });
+  }
+
+  Future<Map<String, dynamic>?> _loadProfile(String userId) async {
+    return await widget.client
+        .from('profiles')
+        .select('display_name,is_premium,premium_until')
+        .eq('id', userId)
+        .maybeSingle();
+  }
+
+  @override
+  void dispose() {
+    _authSubscription?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1114,51 +1542,40 @@ class ProfilePage extends StatelessWidget {
           subtitle: 'Vos préférences et votre activité FooTransfert.',
         ),
         const SizedBox(height: 20),
-        _Panel(
-          padding: const EdgeInsets.all(18),
-          child: Row(
-            children: [
-              const CircleAvatar(
-                radius: 27,
-                backgroundColor: AppColors.raised,
-                child: Icon(Icons.person_rounded, color: AppColors.green, size: 27),
-              ),
-              const SizedBox(width: 14),
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Supporter Foo', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-                    SizedBox(height: 4),
-                    Text('Compte de démonstration', style: TextStyle(color: AppColors.muted, fontSize: 12)),
-                  ],
-                ),
-              ),
-              IconButton(
-                tooltip: 'Modifier le profil',
-                onPressed: () => _showMessage(context, 'La gestion de compte sera disponible prochainement.'),
-                icon: const Icon(Icons.edit_outlined, color: AppColors.muted),
-              ),
-            ],
+        if (_user == null)
+          _AuthPanel(client: widget.client)
+        else
+          _SignedInProfile(
+            client: widget.client,
+            user: _user!,
+            profileFuture: _profileFuture!,
           ),
-        ),
         const SizedBox(height: 18),
         const _SectionHeading(title: 'Mes préférences'),
         const SizedBox(height: 8),
         _ProfileOption(
           icon: Icons.notifications_none_rounded,
           title: 'Notifications des matchs',
-          onTap: () => _showMessage(context, 'Les notifications seront configurables prochainement.'),
+          onTap: () => _showMessage(
+            context,
+            'Les notifications seront configurables prochainement.',
+          ),
         ),
         _ProfileOption(
           icon: Icons.favorite_border_rounded,
           title: 'Mes équipes favorites',
-          onTap: () => _showMessage(context, 'Ajoutez vos équipes favorites depuis la page Matchs.'),
+          onTap: () => _showMessage(
+            context,
+            'Ajoutez vos équipes favorites depuis la page Matchs.',
+          ),
         ),
         _ProfileOption(
           icon: Icons.shield_outlined,
           title: 'Jeu responsable',
-          onTap: () => _showMessage(context, 'Les pronostics sont des estimations, pas des garanties.'),
+          onTap: () => _showMessage(
+            context,
+            'Les pronostics sont des estimations, pas des garanties.',
+          ),
         ),
         const SizedBox(height: 18),
         _Panel(
@@ -1169,8 +1586,12 @@ class ProfilePage extends StatelessWidget {
               const SizedBox(width: 12),
               const Expanded(
                 child: Text(
-                  'FooTransfert est un prototype. Les comptes, données en direct et notifications ne sont pas encore connectés.',
-                  style: TextStyle(color: AppColors.muted, fontSize: 12, height: 1.45),
+                  'Les comptes et profils sont gérés par Supabase. Les notifications et les données de démonstration seront connectées dans une prochaine étape.',
+                  style: TextStyle(
+                    color: AppColors.muted,
+                    fontSize: 12,
+                    height: 1.45,
+                  ),
                 ),
               ),
             ],
@@ -1181,8 +1602,353 @@ class ProfilePage extends StatelessWidget {
   }
 }
 
+class _AuthPanel extends StatefulWidget {
+  const _AuthPanel({required this.client});
+
+  final SupabaseClient client;
+
+  @override
+  State<_AuthPanel> createState() => _AuthPanelState();
+}
+
+class _AuthPanelState extends State<_AuthPanel> {
+  final _formKey = GlobalKey<FormState>();
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+  final _displayNameController = TextEditingController();
+  bool _isSignUp = false;
+  bool _isLoading = false;
+  bool _obscurePassword = true;
+  String? _message;
+  bool _messageIsError = false;
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    _displayNameController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _isLoading = true;
+      _message = null;
+    });
+
+    try {
+      if (_isSignUp) {
+        final response = await widget.client.auth.signUp(
+          email: _emailController.text.trim(),
+          password: _passwordController.text,
+          data: {'display_name': _displayNameController.text.trim()},
+        );
+        if (response.session == null && mounted) {
+          setState(() {
+            _message =
+                'Compte créé. Vérifie ton adresse e-mail pour le confirmer.';
+            _messageIsError = false;
+          });
+        }
+      } else {
+        await widget.client.auth.signInWithPassword(
+          email: _emailController.text.trim(),
+          password: _passwordController.text,
+        );
+      }
+    } on AuthException catch (error) {
+      if (mounted) {
+        setState(() {
+          _message = error.message;
+          _messageIsError = true;
+        });
+      }
+    } on Exception catch (error) {
+      if (mounted) {
+        setState(() {
+          _message = 'Connexion impossible : $error';
+          _messageIsError = true;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _Panel(
+      padding: const EdgeInsets.all(18),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _isSignUp ? 'Créer un compte' : 'Connexion',
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              _isSignUp
+                  ? 'Retrouve tes favoris sur tous tes appareils.'
+                  : 'Connecte-toi pour retrouver tes favoris.',
+              style: const TextStyle(color: AppColors.muted, fontSize: 12),
+            ),
+            const SizedBox(height: 16),
+            if (_isSignUp) ...[
+              TextFormField(
+                controller: _displayNameController,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                  labelText: 'Nom affiché',
+                  prefixIcon: Icon(Icons.person_outline_rounded),
+                ),
+                validator: (value) {
+                  final name = value?.trim() ?? '';
+                  if (name.isEmpty) return 'Saisis un nom affiché.';
+                  if (name.length > 80) return 'Maximum 80 caractères.';
+                  return null;
+                },
+              ),
+              const SizedBox(height: 12),
+            ],
+            TextFormField(
+              controller: _emailController,
+              keyboardType: TextInputType.emailAddress,
+              autofillHints: const [AutofillHints.email],
+              decoration: const InputDecoration(
+                labelText: 'Adresse e-mail',
+                prefixIcon: Icon(Icons.mail_outline_rounded),
+              ),
+              validator: (value) {
+                final email = value?.trim() ?? '';
+                if (!email.contains('@') ||
+                    email.startsWith('@') ||
+                    email.endsWith('@')) {
+                  return 'Saisis une adresse e-mail valide.';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _passwordController,
+              obscureText: _obscurePassword,
+              autofillHints: _isSignUp
+                  ? const [AutofillHints.newPassword]
+                  : const [AutofillHints.password],
+              decoration: InputDecoration(
+                labelText: 'Mot de passe',
+                prefixIcon: const Icon(Icons.lock_outline_rounded),
+                suffixIcon: IconButton(
+                  tooltip: _obscurePassword
+                      ? 'Afficher le mot de passe'
+                      : 'Masquer le mot de passe',
+                  onPressed: () =>
+                      setState(() => _obscurePassword = !_obscurePassword),
+                  icon: Icon(
+                    _obscurePassword
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                  ),
+                ),
+              ),
+              validator: (value) {
+                if ((value ?? '').length < 8) {
+                  return 'Utilise au moins 8 caractères.';
+                }
+                return null;
+              },
+            ),
+            if (_message != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _message!,
+                style: TextStyle(
+                  color: _messageIsError
+                      ? const Color(0xFFFF7B7B)
+                      : AppColors.green,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: _isLoading ? null : _submit,
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.green,
+                  foregroundColor: AppColors.background,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                ),
+                child: _isLoading
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppColors.background,
+                        ),
+                      )
+                    : Text(_isSignUp ? 'Créer mon compte' : 'Se connecter'),
+              ),
+            ),
+            Align(
+              alignment: Alignment.center,
+              child: TextButton(
+                onPressed: _isLoading
+                    ? null
+                    : () => setState(() {
+                        _isSignUp = !_isSignUp;
+                        _message = null;
+                      }),
+                child: Text(
+                  _isSignUp
+                      ? 'J’ai déjà un compte · Se connecter'
+                      : 'Nouveau sur FooTransfert ? Créer un compte',
+                  style: const TextStyle(color: AppColors.green, fontSize: 12),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SignedInProfile extends StatelessWidget {
+  const _SignedInProfile({
+    required this.client,
+    required this.user,
+    required this.profileFuture,
+  });
+
+  final SupabaseClient client;
+  final User user;
+  final Future<Map<String, dynamic>?> profileFuture;
+
+  @override
+  Widget build(BuildContext context) {
+    return _Panel(
+      padding: const EdgeInsets.all(18),
+      child: FutureBuilder<Map<String, dynamic>?>(
+        future: profileFuture,
+        builder: (context, snapshot) {
+          final profile = snapshot.data;
+          final displayName = profile?['display_name'] as String?;
+          final isPremium = profile?['is_premium'] as bool? ?? false;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const CircleAvatar(
+                    radius: 25,
+                    backgroundColor: AppColors.raised,
+                    child: Icon(
+                      Icons.person_rounded,
+                      color: AppColors.green,
+                      size: 26,
+                    ),
+                  ),
+                  const SizedBox(width: 13),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          displayName?.isNotEmpty == true
+                              ? displayName!
+                              : (user.email ?? 'Supporter Foo'),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          user.email ?? 'Compte FooTransfert',
+                          style: const TextStyle(
+                            color: AppColors.muted,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    isPremium
+                        ? Icons.workspace_premium_rounded
+                        : Icons.verified_user_outlined,
+                    color: isPremium ? AppColors.green : AppColors.muted,
+                  ),
+                ],
+              ),
+              if (snapshot.hasError) ...[
+                const SizedBox(height: 12),
+                Text(
+                  'Profil inaccessible : ${snapshot.error}',
+                  style: const TextStyle(
+                    color: Color(0xFFFF7B7B),
+                    fontSize: 12,
+                  ),
+                ),
+              ] else if (snapshot.connectionState ==
+                  ConnectionState.waiting) ...[
+                const SizedBox(height: 12),
+                const LinearProgressIndicator(
+                  minHeight: 2,
+                  color: AppColors.green,
+                ),
+              ],
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  _LiveBadge(label: isPremium ? 'PREMIUM' : 'COMPTE GRATUIT'),
+                  const Spacer(),
+                  TextButton.icon(
+                    onPressed: () async {
+                      try {
+                        await client.auth.signOut();
+                      } on AuthException catch (error) {
+                        if (context.mounted) {
+                          _showMessage(context, error.message);
+                        }
+                      } on Exception catch (error) {
+                        if (context.mounted) {
+                          _showMessage(
+                            context,
+                            'Déconnexion impossible : $error',
+                          );
+                        }
+                      }
+                    },
+                    icon: const Icon(Icons.logout_rounded, size: 16),
+                    label: const Text('Déconnexion'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.muted,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
 class _ProfileOption extends StatelessWidget {
-  const _ProfileOption({required this.icon, required this.title, required this.onTap});
+  const _ProfileOption({
+    required this.icon,
+    required this.title,
+    required this.onTap,
+  });
   final IconData icon;
   final String title;
   final VoidCallback onTap;
@@ -1193,7 +1959,10 @@ class _ProfileOption extends StatelessWidget {
       onTap: onTap,
       contentPadding: const EdgeInsets.symmetric(horizontal: 4),
       leading: Icon(icon, color: AppColors.green),
-      title: Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+      title: Text(
+        title,
+        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+      ),
       trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
     );
   }
@@ -1216,7 +1985,11 @@ class _PageScaffold extends StatelessWidget {
 }
 
 class _PageHeading extends StatelessWidget {
-  const _PageHeading({required this.eyebrow, required this.title, required this.subtitle});
+  const _PageHeading({
+    required this.eyebrow,
+    required this.title,
+    required this.subtitle,
+  });
   final String eyebrow;
   final String title;
   final String subtitle;
@@ -1236,9 +2009,19 @@ class _PageHeading extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 7),
-        Text(title, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
+        Text(
+          title,
+          style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
+        ),
         const SizedBox(height: 5),
-        Text(subtitle, style: const TextStyle(color: AppColors.muted, fontSize: 13, height: 1.4)),
+        Text(
+          subtitle,
+          style: const TextStyle(
+            color: AppColors.muted,
+            fontSize: 13,
+            height: 1.4,
+          ),
+        ),
       ],
     );
   }
@@ -1254,7 +2037,12 @@ class _SectionHeading extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+        Expanded(
+          child: Text(
+            title,
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+          ),
+        ),
         if (action != null)
           TextButton(
             onPressed: onTap ?? () {},
@@ -1271,7 +2059,11 @@ class _SectionHeading extends StatelessWidget {
 }
 
 class _FilterChips extends StatelessWidget {
-  const _FilterChips({required this.values, required this.selected, required this.onSelected});
+  const _FilterChips({
+    required this.values,
+    required this.selected,
+    required this.onSelected,
+  });
   final List<String> values;
   final String selected;
   final ValueChanged<String> onSelected;
@@ -1294,8 +2086,12 @@ class _FilterChips extends StatelessWidget {
             ),
             backgroundColor: AppColors.surface,
             selectedColor: AppColors.green.withValues(alpha: 0.12),
-            side: BorderSide(color: selected == value ? AppColors.green : AppColors.border),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+            side: BorderSide(
+              color: selected == value ? AppColors.green : AppColors.border,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(22),
+            ),
           ),
       ],
     );
@@ -1380,7 +2176,11 @@ class _DemoNotice extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Icon(Icons.info_outline_rounded, size: 15, color: AppColors.muted),
+        const Icon(
+          Icons.info_outline_rounded,
+          size: 15,
+          color: AppColors.muted,
+        ),
         const SizedBox(width: 7),
         Expanded(
           child: Text(
@@ -1394,7 +2194,11 @@ class _DemoNotice extends StatelessWidget {
 }
 
 class _EmptyState extends StatelessWidget {
-  const _EmptyState({required this.icon, required this.title, required this.description});
+  const _EmptyState({
+    required this.icon,
+    required this.title,
+    required this.description,
+  });
   final IconData icon;
   final String title;
   final String description;
@@ -1409,7 +2213,11 @@ class _EmptyState extends StatelessWidget {
           const SizedBox(height: 12),
           Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
           const SizedBox(height: 6),
-          Text(description, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+          Text(
+            description,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: AppColors.muted, fontSize: 12),
+          ),
         ],
       ),
     );
@@ -1431,8 +2239,86 @@ class Match {
     required this.homeCode,
     required this.awayCode,
     required this.probability,
+    this.id,
+    this.kickoffAt,
   });
 
+  factory Match.fromSupabase(Map<String, dynamic> row) {
+    final kickoffAt = DateTime.parse(row['kickoff_at'] as String).toLocal();
+    final competition = row['competition'] as Map<String, dynamic>?;
+    final homeTeam = row['home_team'] as Map<String, dynamic>?;
+    final awayTeam = row['away_team'] as Map<String, dynamic>?;
+    final homeName = homeTeam?['name'] as String? ?? 'Domicile';
+    final awayName = awayTeam?['name'] as String? ?? 'Extérieur';
+    final rawPredictions = row['predictions'] as List<dynamic>? ?? const [];
+
+    return Match(
+      id: row['id'] as String,
+      kickoffAt: kickoffAt,
+      league: competition?['name'] as String? ?? 'Compétition',
+      time:
+          '${kickoffAt.hour.toString().padLeft(2, '0')}:'
+          '${kickoffAt.minute.toString().padLeft(2, '0')}',
+      home: homeName,
+      away: awayName,
+      homeCode: _teamCode(homeTeam?['short_name'] as String?, homeName),
+      awayCode: _teamCode(awayTeam?['short_name'] as String?, awayName),
+      probability: _predictionSummary(rawPredictions),
+    );
+  }
+
+  static String _teamCode(String? shortName, String name) {
+    if (shortName?.trim().isNotEmpty == true) {
+      return shortName!.trim().toUpperCase();
+    }
+    final words = name.trim().split(RegExp(r'\s+'));
+    if (words.length > 1) {
+      return words.take(3).map((word) => word[0]).join().toUpperCase();
+    }
+    return name.length <= 3
+        ? name.toUpperCase()
+        : name.substring(0, 3).toUpperCase();
+  }
+
+  static String _predictionSummary(List<dynamic> rows) {
+    final oneXTwo = rows
+        .whereType<Map<String, dynamic>>()
+        .where((row) => row['market'] == '1X2')
+        .toList();
+    if (oneXTwo.isEmpty) return 'Aucune tendance publiée';
+
+    oneXTwo.sort((a, b) {
+      final aDate = DateTime.parse(a['computed_at'] as String);
+      final bDate = DateTime.parse(b['computed_at'] as String);
+      return bDate.compareTo(aDate);
+    });
+    final latest = oneXTwo.first;
+    final latestAt = latest['computed_at'];
+    final modelVersion = latest['model_version'];
+    final latestRun = oneXTwo.where(
+      (row) =>
+          row['computed_at'] == latestAt &&
+          row['model_version'] == modelVersion,
+    );
+    final confidenceByPick = <String, num>{};
+    for (final row in latestRun) {
+      final confidence = row['confidence'];
+      if (confidence is num) {
+        confidenceByPick[row['pick'] as String] = confidence;
+      }
+    }
+    if (confidenceByPick.isEmpty) return 'Analyse disponible';
+
+    String format(String pick) {
+      final confidence = confidenceByPick[pick];
+      return confidence == null ? '—' : '${confidence.round()}%';
+    }
+
+    return '1 ${format('HOME')}  ·  N ${format('DRAW')}  ·  2 ${format('AWAY')}';
+  }
+
+  final String? id;
+  final DateTime? kickoffAt;
   final String league;
   final String time;
   final String home;

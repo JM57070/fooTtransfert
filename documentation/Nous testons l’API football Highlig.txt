@@ -1,0 +1,32 @@
+Nous testons l’API football Highlightly pour FooTransfert. Pour le pilote, nous avons choisi Highlightly seul; Football-Data.org est mis de côté.
+
+CONFIGURATION ET SÉCURITÉ
+- La variable Windows HIGHLIGHTLY_API_KEY a été créée et était visible depuis PowerShell.
+- La clé ne doit pas être collée dans le chat ni intégrée à l’application Flutter. Elle devra rester côté serveur si l’API est intégrée.
+- Aucune intégration ni modification du code n’a été faite pendant ces tests.
+
+LIGUES ET IDS CONFIRMÉS (saison 2026)
+- Premier League, Angleterre : 33973
+- Ligue 1, France : 52695
+- La Liga, Espagne : 119924
+- Serie A, Italie : 115669
+On a écarté les compétitions homonymes et les ligues féminines.
+
+TESTS DÉJÀ FAITS
+- Un appel à /matches a renvoyé 88 matchs, offre BASIC. L’en-tête indiquait 99 requêtes restantes juste après cet appel; plusieurs appels ont eu lieu depuis, donc le quota actuel est inconnu.
+- Les matchs sont paginés : limit=100 ne renvoyait qu’une page sur 270 à 340 matchs. La page suivante, offset=100, a permis de trouver un match terminé dans chaque ligue.
+- GET /matches/{matchId} a fonctionné sur les quatre matchs :
+  * Premier League — Crystal Palace–Arsenal, ID 1325457963, score 1–1 : 16 événements, 2 groupes de stats.
+  * Ligue 1 — Lyon–Marseille, ID 1321479538, score 1–2 : 10 événements, 2 groupes de stats.
+  * La Liga — Athletic Club–Real Betis, ID 1336491178, score 2–1 : 18 événements, 2 groupes de stats.
+  * Serie A — Atalanta–Napoli, ID 1319254173, score 2–2 : 17 événements, 2 groupes de stats.
+- Pour Crystal Palace–Arsenal, les détails d’équipe incluaient xG, xA, possession, tirs, passes et d’autres statistiques. Les événements de but renvoyaient des noms de buteurs et des passeurs.
+- Les données ont été reçues; leur exactitude n’a pas encore été vérifiée indépendamment. Certaines lignes de la sortie PowerShell étaient tronquées.
+
+À FAIRE
+1. Tester les statistiques individuelles via GET /box-score/1325457963. La documentation annonce minutes, buts, passes décisives, tirs, xG et xA par joueur. Cette commande n’a pas encore été exécutée :
+   $box = Invoke-RestMethod -Uri 'https://soccer.highlightly.net/box-score/1325457963' -Headers @{ 'x-rapidapi-key' = $env:HIGHLIGHTLY_API_KEY }; foreach ($equipe in $box) { "$($equipe.team.name) | joueurs : $(@($equipe.players).Count)"; $equipe.players | Where-Object { $_.statistics.goalsScored -gt 0 -or $_.statistics.assists -gt 0 } | ForEach-Object { "$($_.name) | minutes=$($_.minutesPlayed) | buts=$($_.statistics.goalsScored) | passes décisives=$($_.statistics.assists) | xG=$($_.statistics.expectedGoals) | xA=$($_.statistics.expectedAssists)" } }
+
+2. Comparer les résultats importants à une source fiable et examiner les données individuelles pour les quatre ligues.
+3. Tester les compositions plus tard : la documentation indique qu’elles sont disponibles autour du coup d’envoi, environ de 40 minutes avant à 120 minutes après. Des matchs à venir trouvés dans la première page incluaient des rencontres en février 2027; ce sont des candidats, pas une confirmation des plus proches matchs de chaque ligue.
+4. Après les tests, décider de l’intégration serveur. On pourra ajouter d’autres ligues de football par leurs IDs. Pour ajouter d’autres sports, il faudra vérifier l’abonnement All Sports et l’accès correspondant; ce n’est pas garanti par l’offre football BASIC actuelle.

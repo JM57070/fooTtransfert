@@ -1,20 +1,21 @@
-# Highlightly pilot sync
+# Highlightly Europe sync
 
-This Edge Function writes Highlightly football data to the existing Supabase
-tables. It is restricted to the four confirmed 2026 competitions:
+This Edge Function writes upcoming football matches for European competitions
+to the existing Supabase tables. It accepts all divisions and domestic cups
+covered by Highlightly in UEFA association countries, plus the non-women's
+UEFA club and national team competitions listed in the function.
 
-| Competition | Highlightly ID |
-| --- | ---: |
-| Premier League | 33973 |
-| Ligue 1 | 52695 |
-| La Liga | 119924 |
-| Serie A | 115669 |
+The provider's `/matches?date=...` endpoint is queried once per date and paged
+as needed. The function then keeps European association country codes and the
+explicit UEFA international competition IDs. Competitions with women's names
+are excluded, following the original pilot scope. This avoids one request per
+country or league for the daily fixture sync.
 
 ## Server secrets
 
 Configure `HIGHLIGHTLY_API_KEY` with Supabase Edge Function secrets. Do not put
-it in Flutter, Git, or a request body. Supabase provides
-`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to the function runtime.
+it in Flutter, Git, or a request body. Supabase provides `SUPABASE_URL` and
+`SUPABASE_SERVICE_ROLE_KEY` to the function runtime.
 
 ## Deploy
 
@@ -22,18 +23,14 @@ it in Flutter, Git, or a request body. Supabase provides
 supabase functions deploy highlightly-sync
 ```
 
-The function keeps JWT verification enabled and accepts only a verified
-`service_role` bearer token. Do not call it with the Flutter publishable key or
-an end-user access token.
+The function disables gateway JWT verification and checks the Supabase
+default secret API key in the `apikey` header itself. This lets Supabase Cron
+call it safely without putting any server key in Flutter. Never use the
+publishable key or an end-user access token for this function.
 
 ## Request modes
 
-### Sync the fixtures for one calendar day
-
-This makes one Highlightly `/matches` request per pilot league and stores the
-schedule and scores. The date uses the `Europe/Paris` timezone and is limited
-to one page per league, so an unexpectedly larger result fails instead of
-silently storing an incomplete day.
+### Sync one date
 
 ```json
 {
@@ -42,13 +39,26 @@ silently storing an incomplete day.
 }
 ```
 
+### Sync the next seven days
+
+This is the recommended scheduled call. It defaults to today's date in
+`Europe/Paris`; `days` can be set from 1 to 7. It makes at least one API call
+per date, plus one for each additional Highlightly page when necessary.
+
+```json
+{
+  "mode": "upcoming",
+  "days": 7
+}
+```
+
 ### Sync details for specific matches
 
 This makes one `/matches/{id}` request per match. Match events and team
 statistics are read from that response. Set `includeBoxScore` to true only
 when player statistics are needed; it adds one `/box-score/{id}` request per
-match. Requests are limited to four IDs and the function verifies that every
-match belongs to one of the pilot leagues.
+match. Requests are limited to 20 IDs and each match is checked against the
+European competition scope.
 
 ```json
 {
@@ -58,8 +68,45 @@ match belongs to one of the pilot leagues.
 }
 ```
 
-Use the Supabase project URL and a server-held service-role JWT in the request
-authorization header. Never place that JWT in Flutter or source control.
+Use the default Supabase secret API key in the `apikey` header. Never place
+that key in Flutter or source control.
+
+## Schedule the upcoming window
+
+In Supabase Dashboard, open **Database → Vault** and add two secrets:
+
+- `highlightly_project_url` = the project URL
+- `highlightly_function_key` = the default Supabase secret API key
+
+Then run this once in **SQL Editor** to schedule a daily refresh at 04:15 UTC.
+The function syncs today and the next six days, which costs at least seven
+Highlightly requests per run (plus any extra pages):
+
+```sql
+select cron.schedule(
+  'highlightly-upcoming-europe',
+  '15 4 * * *',
+  $$
+  select net.http_post(
+    url := (select decrypted_secret
+            from vault.decrypted_secrets
+            where name = 'highlightly_project_url')
+      || '/functions/v1/highlightly-sync',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'apikey', (select decrypted_secret
+                 from vault.decrypted_secrets
+                 where name = 'highlightly_function_key')
+    ),
+    body := '{"mode":"upcoming","days":7}'::jsonb,
+    timeout_milliseconds := 120000
+  );
+  $$
+);
+```
+
+Monitor runs under **Integrations → Cron**. Store the key values in Vault,
+not in the SQL text or a migration.
 
 ## Storage
 
@@ -68,6 +115,5 @@ authorization header. Never place that JWT in Flutter or source control.
 - `raw_stats`: retains provider-specific stat fields, including optional xG/xA.
 - `match_events`: stores normalized event fields and the original JSON payload.
 
-Upserts make retries safe. Lineups are intentionally not fetched by either
-mode because Highlightly only exposes them near kickoff; add that call once a
-nearby fixture is selected for the lineup pilot.
+Upserts make retries safe. Lineups are not fetched by the upcoming sync; add a
+separate low-frequency call near kickoff when the lineup check is scheduled.

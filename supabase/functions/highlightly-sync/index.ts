@@ -1,34 +1,56 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const HIGHLIGHTLY_BASE_URL = "https://soccer.highlightly.net";
-const LEAGUES = [
-  { id: 33973, name: "Premier League", country: "England" },
-  { id: 52695, name: "Ligue 1", country: "France" },
-  { id: 119924, name: "La Liga", country: "Spain" },
-  { id: 115669, name: "Serie A", country: "Italy" },
-] as const;
-const ALLOWED_LEAGUE_IDS = new Set(LEAGUES.map((league) => league.id));
-const MAX_MATCH_IDS_PER_CALL = 4;
+const EUROPEAN_COUNTRY_CODES = new Set([
+  "AL", "AD", "AM", "AT", "AZ", "BY", "BE", "BA", "BG", "HR", "CY",
+  "CZ", "DK", "EE", "FO", "FI", "FR", "GE", "DE", "GI", "GR", "HU",
+  "IS", "IL", "IT", "KZ", "XK", "LV", "LI", "LT", "LU", "MT", "MD",
+  "MC", "ME", "NL", "MK", "NO", "PL", "PT", "IE", "RO", "SM", "RS",
+  "RU", "SK", "SI", "ES", "SE", "CH", "TR", "UA", "VA", "GB", "GB-ENG",
+  "GB-NIR", "GB-SCO", "GB-WAL",
+]);
+const UEFA_INTERNATIONAL_LEAGUES = new Set([
+  2486, // UEFA Champions League
+  3337, // UEFA Europa League
+  5039, // UEFA Nations League
+  12698, // UEFA Youth League
+  33122, // UEFA U21 Championship
+  420327, // UEFA U19 Championship
+  452665, // UEFA Super Cup
+  722432, // UEFA Europa Conference League
+  724134, // UEFA U21 Championship - Qualification
+  754770, // UEFA U17 Championship - Qualification
+  760727, // UEFA U19 Championship - Qualification
+  784555, // UEFA U17 Championship
+]);
+const MAX_MATCH_IDS_PER_CALL = 20;
+const MAX_UPCOMING_DAYS = 7;
+const MATCH_PAGE_SIZE = 100;
+const MAX_MATCH_PAGES_PER_DATE = 20;
 
 type JsonObject = Record<string, unknown>;
 
 class SyncRequestError extends Error {}
 
+const supabaseSecretKeys = parseSecretKeys(Deno.env.get("SUPABASE_SECRET_KEYS"));
 const supabaseUrl = Deno.env.get("SUPABASE_URL");
-const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+const configuredSecretKey = supabaseSecretKeys.default;
+const supabaseSecretKey = typeof configuredSecretKey === "string"
+  ? configuredSecretKey
+  : Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 const highlightlyKey = Deno.env.get("HIGHLIGHTLY_API_KEY");
 
-if (!supabaseUrl || !serviceRoleKey || !highlightlyKey) {
+if (!supabaseUrl || !supabaseSecretKey || !highlightlyKey) {
   throw new Error("Missing required server environment configuration.");
 }
 
-const supabase = createClient(supabaseUrl, serviceRoleKey, {
+const supabase = createClient(supabaseUrl, supabaseSecretKey, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, content-type",
+  "Access-Control-Allow-Headers": "apikey, authorization, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
@@ -39,14 +61,17 @@ Deno.serve(async (request) => {
   if (request.method !== "POST") {
     return jsonResponse({ error: "Method not allowed." }, 405);
   }
-  if (!hasServiceRoleJwt(request.headers.get("authorization"))) {
-    return jsonResponse({ error: "Service role authorization required." }, 401);
+  if (!isAuthorizedRequest(request)) {
+    return jsonResponse({ error: "Supabase secret-key authorization required." }, 401);
   }
 
   try {
     const body = await request.json() as JsonObject;
     if (body.mode === "date") {
       return jsonResponse(await syncDate(body.date));
+    }
+    if (body.mode === "upcoming") {
+      return jsonResponse(await syncUpcoming(body.startDate, body.days));
     }
     if (body.mode === "match_ids") {
       return jsonResponse(await syncMatchIds(body.matchIds, body.includeBoxScore));
@@ -60,6 +85,21 @@ Deno.serve(async (request) => {
     );
   }
 });
+
+function parseSecretKeys(value: string | undefined): JsonObject {
+  if (!value) return {};
+  try {
+    return asObject(JSON.parse(value));
+  } catch {
+    throw new Error("Supabase secret-key configuration is invalid.");
+  }
+}
+
+function isAuthorizedRequest(request: Request): boolean {
+  const apiKey = request.headers.get("apikey");
+  if (apiKey !== null) return apiKey === supabaseSecretKey;
+  return hasServiceRoleJwt(request.headers.get("authorization"));
+}
 
 function hasServiceRoleJwt(authorization: string | null): boolean {
   if (!authorization?.startsWith("Bearer ")) return false;
@@ -77,40 +117,66 @@ function hasServiceRoleJwt(authorization: string | null): boolean {
 }
 
 async function syncDate(value: unknown) {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    throw new SyncRequestError("date must use YYYY-MM-DD format.");
-  }
-  const parsedDate = new Date(`${value}T00:00:00Z`);
-  if (Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== value) {
-    throw new SyncRequestError("date is invalid.");
+  const date = validateDate(value);
+  const allMatches = await matchesOnDate(date);
+  const europeanMatches = allMatches.filter(isEuropeanMatch);
+  for (const match of europeanMatches) await upsertMatchSummary(match);
+  return {
+    mode: "date",
+    date,
+    scanned: allMatches.length,
+    europeanMatches: europeanMatches.length,
+  };
+}
+
+async function syncUpcoming(startDateValue: unknown, daysValue: unknown) {
+  const startDate = startDateValue === undefined
+    ? parisDateToday()
+    : validateDate(startDateValue);
+  const days = daysValue === undefined ? MAX_UPCOMING_DAYS : numberOrNull(daysValue);
+  if (days === null || days < 1 || days > MAX_UPCOMING_DAYS) {
+    throw new SyncRequestError(`days must be between 1 and ${MAX_UPCOMING_DAYS}.`);
   }
 
-  const result = [];
-  for (const league of LEAGUES) {
+  const dates = [];
+  for (let offset = 0; offset < days; offset++) {
+    const date = addDays(startDate, offset);
+    const allMatches = await matchesOnDate(date);
+    const europeanMatches = allMatches.filter(isEuropeanMatch);
+    for (const match of europeanMatches) await upsertMatchSummary(match);
+    dates.push({ date, scanned: allMatches.length, europeanMatches: europeanMatches.length });
+  }
+  return { mode: "upcoming", startDate, days, dates };
+}
+
+async function matchesOnDate(date: string): Promise<JsonObject[]> {
+  const results: JsonObject[] = [];
+  let totalCount = Number.POSITIVE_INFINITY;
+  let offset = 0;
+  let pageCount = 0;
+
+  while (offset < totalCount) {
+    pageCount++;
+    if (pageCount > MAX_MATCH_PAGES_PER_DATE) {
+      throw new Error(`Highlightly returned too many matches for ${date}; page limit reached.`);
+    }
     const url = new URL(`${HIGHLIGHTLY_BASE_URL}/matches`);
-    url.searchParams.set("leagueId", String(league.id));
-    url.searchParams.set("date", value);
+    url.searchParams.set("date", date);
     url.searchParams.set("timezone", "Europe/Paris");
-    url.searchParams.set("limit", "100");
-    url.searchParams.set("offset", "0");
-
+    url.searchParams.set("limit", String(MATCH_PAGE_SIZE));
+    url.searchParams.set("offset", String(offset));
     const envelope = asObject(await highlightlyGet(url));
-    const matches = Array.isArray(envelope.data) ? envelope.data : [];
-    const totalCount = numberOrNull(asObject(envelope.pagination).totalCount);
-    if (totalCount !== null && totalCount > matches.length) {
-      throw new SyncRequestError(
-        `League ${league.id} returned more than one page for ${value}; refusing an incomplete sync.`,
-      );
-    }
+    const page = array(envelope.data).map(asObject);
+    results.push(...page);
 
-    let upserted = 0;
-    for (const match of matches) {
-      await upsertMatchSummary(asObject(match));
-      upserted++;
-    }
-    result.push({ leagueId: league.id, matchCount: upserted });
+    const pagination = asObject(envelope.pagination);
+    const nextTotal = numberOrNull(pagination.totalCount);
+    if (nextTotal === null) break;
+    totalCount = nextTotal;
+    if (page.length === 0) break;
+    offset += numberOrNull(pagination.limit) ?? MATCH_PAGE_SIZE;
   }
-  return { mode: "date", date: value, leagues: result };
+  return results;
 }
 
 async function syncMatchIds(value: unknown, includeBoxScoreValue: unknown) {
@@ -128,8 +194,8 @@ async function syncMatchIds(value: unknown, includeBoxScoreValue: unknown) {
     const detailPayload = await highlightlyGet(`${HIGHLIGHTLY_BASE_URL}/matches/${matchId}`);
     const detail = unwrapObject(detailPayload);
     const leagueId = numberOrNull(asObject(detail.league).id);
-    if (leagueId === null || !ALLOWED_LEAGUE_IDS.has(leagueId)) {
-      throw new SyncRequestError(`Match ${matchId} does not belong to one of the four pilot leagues.`);
+    if (!isEuropeanMatch(detail)) {
+      throw new SyncRequestError(`Match ${matchId} is outside the configured European competitions.`);
     }
 
     const dbMatch = await upsertMatchSummary(detail);
@@ -159,15 +225,14 @@ async function upsertMatchSummary(match: JsonObject) {
   if (leagueId === null || homeId === null || awayId === null || !kickoffAt || Number.isNaN(kickoffAt.getTime())) {
     throw new Error("Highlightly match is missing a league, team ID, or valid kickoff date.");
   }
-  if (!ALLOWED_LEAGUE_IDS.has(leagueId)) {
-    throw new SyncRequestError(`League ${leagueId} is outside the pilot allowlist.`);
+  if (!isEuropeanMatch(match)) {
+    throw new SyncRequestError(`League ${leagueId} is outside the configured European competitions.`);
   }
 
-  const pilotLeague = LEAGUES.find((item) => item.id === leagueId)!;
   const competition = await upsertCompetition({
     external_id: String(leagueId),
-    name: stringOr(league.name, pilotLeague.name),
-    country: stringOr(asObject(match.country).name, pilotLeague.country),
+    name: stringOr(league.name, `Competition ${leagueId}`),
+    country: stringOr(asObject(match.country).name, "Europe"),
     season: league.season == null ? null : String(league.season),
     logo_url: nullableString(league.logo),
     updated_at: new Date().toISOString(),
@@ -364,6 +429,45 @@ function parseScore(value: unknown): { home: number; away: number } | null {
   if (typeof value !== "string") return null;
   const match = value.match(/^\s*(\d+)\s*[-:]\s*(\d+)\s*$/);
   return match ? { home: Number(match[1]), away: Number(match[2]) } : null;
+}
+
+function isEuropeanMatch(match: JsonObject) {
+  const league = asObject(match.league);
+  const country = asObject(match.country);
+  const leagueId = numberOrNull(league.id);
+  const countryCode = nullableString(country.code)?.toUpperCase();
+  const leagueName = stringOr(league.name, "");
+  if (/(women|feminin|femenino|femminile|frauen)/i.test(leagueName)) return false;
+  return (leagueId !== null && UEFA_INTERNATIONAL_LEAGUES.has(leagueId)) ||
+    (countryCode !== undefined && EUROPEAN_COUNTRY_CODES.has(countryCode));
+}
+
+function validateDate(value: unknown): string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new SyncRequestError("date must use YYYY-MM-DD format.");
+  }
+  const parsedDate = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== value) {
+    throw new SyncRequestError("date is invalid.");
+  }
+  return value;
+}
+
+function addDays(date: string, days: number) {
+  const parsed = new Date(`${date}T00:00:00Z`);
+  parsed.setUTCDate(parsed.getUTCDate() + days);
+  return parsed.toISOString().slice(0, 10);
+}
+
+function parisDateToday() {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Europe/Paris",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const value = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${value.year}-${value.month}-${value.day}`;
 }
 
 function matchStatus(value: unknown) {
