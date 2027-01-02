@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../navigation/route_names.dart';
 import '../theme/app_colors.dart';
 import '../widgets/common_widgets.dart';
 
@@ -33,6 +34,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
   late int _seasonYear;
   late int _month;
   String _period = 'Saison';
+  String? _selectedCompetition;
   late Future<_StatsSummary> _statsFuture;
 
   @override
@@ -68,9 +70,9 @@ class _StatisticsPageState extends State<StatisticsPage> {
           .from('matches')
           .select(
             'id,kickoff_at,status,home_score,away_score,'
-            'competition:competitions(name),'
+            'competition:competitions(id,name),'
             'team_stats:team_match_stats(xg,shots,shots_on_target),'
-            'player_stats:player_match_stats(goals,assists,minutes_played,'
+            'player_stats:player_match_stats(goals,assists,minutes_played,raw_stats,'
             'player:players(full_name))',
           )
           .gte('kickoff_at', start.toUtc().toIso8601String())
@@ -83,15 +85,53 @@ class _StatisticsPageState extends State<StatisticsPage> {
       offset += pageSize;
     }
 
+    final competitionCounts = <String, int>{};
+    final competitionIds = <String, String>{};
+    for (final rowValue in rows) {
+      final row = Map<String, dynamic>.from(rowValue);
+      final competition = row['competition'] as Map<String, dynamic>?;
+      final name = competition?['name'] as String? ?? 'Compétition';
+      competitionCounts.update(name, (count) => count + 1, ifAbsent: () => 1);
+    }
+    final scopedRows = _selectedCompetition == null
+        ? rows
+        : rows.where((rowValue) {
+            final row = Map<String, dynamic>.from(rowValue);
+            final competition = row['competition'] as Map<String, dynamic>?;
+            return (competition?['name'] as String? ?? 'Compétition') ==
+                _selectedCompetition;
+          }).toList();
+    for (final rowValue in scopedRows) {
+      final row = Map<String, dynamic>.from(rowValue);
+      final competition = row['competition'] as Map<String, dynamic>?;
+      final name = competition?['name'] as String? ?? 'Compétition';
+      final competitionId = competition?['id'] as String?;
+      if (competitionId != null) {
+        competitionIds.update(
+          name,
+          (current) => current == competitionId ? current : '',
+          ifAbsent: () => competitionId,
+        );
+      }
+    }
+
     var finishedMatches = 0;
     var goals = 0;
     var totalXg = 0.0;
     var teamStatMatches = 0;
     var playerStatMatches = 0;
-    final competitionCounts = <String, int>{};
     final players = <String, _PlayerSeasonStats>{};
+    final recentMatchIds = scopedRows
+        .map((rowValue) => Map<String, dynamic>.from(rowValue))
+        .where((row) => row['status'] == 'finished')
+        .toList()
+        .reversed
+        .take(5)
+        .map((row) => row['id'] as String?)
+        .whereType<String>()
+        .toSet();
 
-    for (final rowValue in rows) {
+    for (final rowValue in scopedRows) {
       final row = Map<String, dynamic>.from(rowValue);
       final status = row['status'] as String? ?? '';
       final homeScore = row['home_score'] as num?;
@@ -103,14 +143,6 @@ class _StatisticsPageState extends State<StatisticsPage> {
         goals += homeScore.toInt() + awayScore.toInt();
       }
 
-      final competition = row['competition'] as Map<String, dynamic>?;
-      final competitionName = competition?['name'] as String? ?? 'Compétition';
-      competitionCounts.update(
-        competitionName,
-        (count) => count + 1,
-        ifAbsent: () => 1,
-      );
-
       final teamStats = row['team_stats'] as List<dynamic>? ?? const [];
       if (teamStats.isNotEmpty) teamStatMatches++;
       for (final statValue in teamStats) {
@@ -121,37 +153,123 @@ class _StatisticsPageState extends State<StatisticsPage> {
 
       final playerStats = row['player_stats'] as List<dynamic>? ?? const [];
       if (playerStats.isNotEmpty) playerStatMatches++;
+      if (status != 'finished') continue;
       for (final statValue in playerStats) {
         final stat = Map<String, dynamic>.from(statValue);
         final player = stat['player'] as Map<String, dynamic>?;
         final name = player?['full_name'] as String?;
         if (name == null || name.isEmpty) continue;
         final aggregate = players.putIfAbsent(name, _PlayerSeasonStats.new);
-        aggregate.goals += (stat['goals'] as num? ?? 0).toInt();
-        aggregate.assists += (stat['assists'] as num? ?? 0).toInt();
-        aggregate.minutes += (stat['minutes_played'] as num? ?? 0).toInt();
+        final goals = (stat['goals'] as num? ?? 0).toInt();
+        final assists = (stat['assists'] as num? ?? 0).toInt();
+        final minutes = (stat['minutes_played'] as num? ?? 0).toInt();
+        aggregate.goals += goals;
+        aggregate.assists += assists;
+        aggregate.minutes += minutes;
+        if (minutes > 0) aggregate.appearances++;
+        if (recentMatchIds.contains(row['id'])) {
+          aggregate.recentGoals += goals;
+          aggregate.recentAssists += assists;
+        }
+        final rawStats = stat['raw_stats'] as Map<String, dynamic>? ?? const {};
+        aggregate.xg += _rawStatValue(rawStats, const [
+          'expectedGoals',
+          'expected_goals',
+          'expected goals',
+          'xG',
+          'xg',
+        ]);
+        aggregate.xa += _rawStatValue(rawStats, const [
+          'expectedAssists',
+          'expected_assists',
+          'expected assists',
+          'xA',
+          'xa',
+        ]);
       }
     }
 
-    final topPlayers = players.entries.toList()
+    final seasonPlayers = players.entries
+        .where((entry) => entry.value.appearances >= 2)
+        .toList();
+    final topScorers = [...seasonPlayers]
       ..sort((a, b) {
         final goalCompare = b.value.goals.compareTo(a.value.goals);
         if (goalCompare != 0) return goalCompare;
         return b.value.assists.compareTo(a.value.assists);
       });
+    final topAssisters = [...seasonPlayers]
+      ..sort((a, b) {
+        final assistCompare = b.value.assists.compareTo(a.value.assists);
+        if (assistCompare != 0) return assistCompare;
+        return b.value.goals.compareTo(a.value.goals);
+      });
+    final potentialScorers = seasonPlayers
+        .where(
+          (entry) =>
+              entry.value.minutes >= 180 &&
+              (entry.value.xg > 0 || entry.value.goals > 0),
+        )
+        .toList()
+      ..sort(
+        (a, b) => b.value.scorerPotential.compareTo(a.value.scorerPotential),
+      );
+    final potentialAssisters = seasonPlayers
+        .where(
+          (entry) =>
+              entry.value.minutes >= 180 &&
+              (entry.value.xa > 0 || entry.value.assists > 0),
+        )
+        .toList()
+      ..sort(
+        (a, b) => b.value.assistPotential.compareTo(a.value.assistPotential),
+      );
     final competitions = competitionCounts.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
 
     return _StatsSummary(
-      matchCount: rows.length,
+      matchCount: scopedRows.length,
       finishedMatches: finishedMatches,
       goals: goals,
       totalXg: totalXg,
       teamStatMatches: teamStatMatches,
       playerStatMatches: playerStatMatches,
-      topPlayers: topPlayers.take(10).toList(),
-      competitions: competitions.take(8).toList(),
+      topScorers: topScorers.take(10).toList(),
+      topAssisters: topAssisters.take(10).toList(),
+      potentialScorers: potentialScorers.take(10).toList(),
+      potentialAssisters: potentialAssisters.take(10).toList(),
+      competitions: competitions,
+      competitionIds: {
+        for (final entry in competitionIds.entries)
+          if (entry.value.isNotEmpty) entry.key: entry.value,
+      },
     );
+  }
+
+  Future<List<Map<String, dynamic>>> _loadStandings(
+    String competitionId,
+  ) async {
+    final rows = await widget.client
+        .from('league_standings')
+        .select(
+          'group_name,position,points,games,wins,draws,losses,goals_for,'
+          'goals_against,team:teams(id,name,short_name)',
+        )
+        .eq('competition_id', competitionId)
+        .eq('season', _seasonYear)
+        .order('group_name', ascending: true)
+        .order('position', ascending: true);
+    final standings = rows.map((row) => Map<String, dynamic>.from(row)).toList()
+      ..sort((left, right) {
+        final groupCompare = (left['group_name'] as String? ?? '').compareTo(
+          right['group_name'] as String? ?? '',
+        );
+        if (groupCompare != 0) return groupCompare;
+        return ((left['position'] as num?)?.toInt() ?? 9999).compareTo(
+          (right['position'] as num?)?.toInt() ?? 9999,
+        );
+      });
+    return standings;
   }
 
   void _refresh({String? period, int? seasonYear, int? month}) {
@@ -159,6 +277,13 @@ class _StatisticsPageState extends State<StatisticsPage> {
       if (period != null) _period = period;
       if (seasonYear != null) _seasonYear = seasonYear;
       if (month != null) _month = month;
+      _statsFuture = _loadStats();
+    });
+  }
+
+  void _selectCompetition(String name) {
+    setState(() {
+      _selectedCompetition = _selectedCompetition == name ? null : name;
       _statsFuture = _loadStats();
     });
   }
@@ -171,6 +296,14 @@ class _StatisticsPageState extends State<StatisticsPage> {
           eyebrow: 'DONNÉES DE MATCH',
           title: 'Les chiffres.',
           subtitle: 'Les statistiques synchronisées pour la période choisie.',
+        ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: () => _refresh(),
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: const Text('Actualiser'),
+          ),
         ),
         const SizedBox(height: 18),
         FilterChips(
@@ -275,7 +408,9 @@ class _StatisticsPageState extends State<StatisticsPage> {
                   child: Text(
                     'Données disponibles pour ${summary.matchCount} matchs. '
                     'Stats d’équipe : ${summary.teamStatMatches} matchs · '
-                    'stats individuelles : ${summary.playerStatMatches} matchs.',
+                    'stats individuelles : ${summary.playerStatMatches} matchs. '
+                    'Les statistiques détaillées ne couvrent que les matchs dont la fiche a été synchronisée : '
+                    'les chiffres ne représentent pas toute la saison tant que la collecte n’est pas complète.',
                     style: const TextStyle(
                       color: AppColors.muted,
                       fontSize: 12,
@@ -284,37 +419,43 @@ class _StatisticsPageState extends State<StatisticsPage> {
                   ),
                 ),
                 const SizedBox(height: 20),
-                const SectionHeading(title: 'Meilleurs buteurs synchronisés'),
-                const SizedBox(height: 10),
-                if (summary.topPlayers.isEmpty)
-                  const EmptyState(
-                    icon: Icons.person_search_rounded,
-                    title: 'Pas encore de statistiques joueurs',
-                    description:
-                        'Les fiches individuelles apparaîtront après la synchronisation des matchs terminés.',
-                  )
-                else
-                  Panel(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    child: Column(
-                      children: [
-                        for (
-                          var index = 0;
-                          index < summary.topPlayers.length;
-                          index++
-                        )
-                          _PlayerStatRow(
-                            rank: index + 1,
-                            name: summary.topPlayers[index].key,
-                            goals: summary.topPlayers[index].value.goals,
-                            assists: summary.topPlayers[index].value.assists,
-                            minutes: summary.topPlayers[index].value.minutes,
-                          ),
-                      ],
+                _seasonLeaderSection(
+                  'Buteurs de la saison',
+                  summary.topScorers,
+                ),
+                const SizedBox(height: 16),
+                _seasonLeaderSection(
+                  'Passeurs de la saison',
+                  summary.topAssisters,
+                ),
+                const SizedBox(height: 16),
+                _potentialLeaderSection(
+                  'Buteurs potentiels',
+                  summary.potentialScorers,
+                  (entry) => entry.value.scorerPotential,
+                  (entry) =>
+                      'xG ${entry.value.xg.toStringAsFixed(2)} · '
+                      '${entry.value.recentGoals} buts sur les 5 dernières feuilles',
+                ),
+                const SizedBox(height: 16),
+                _potentialLeaderSection(
+                  'Passeurs potentiels',
+                  summary.potentialAssisters,
+                  (entry) => entry.value.assistPotential,
+                  (entry) =>
+                      'xA ${entry.value.xa.toStringAsFixed(2)} · '
+                      '${entry.value.recentAssists} passes sur les 5 dernières feuilles',
+                ),
+                const SizedBox(height: 20),
+                const SectionHeading(title: 'Filtrer par compétition'),
+                if (_selectedCompetition != null)
+                  TextButton.icon(
+                    onPressed: () => _selectCompetition(_selectedCompetition!),
+                    icon: const Icon(Icons.clear_rounded),
+                    label: Text(
+                      'Filtre : $_selectedCompetition · Tout afficher',
                     ),
                   ),
-                const SizedBox(height: 20),
-                const SectionHeading(title: 'Compétitions présentes'),
                 const SizedBox(height: 10),
                 if (summary.competitions.isEmpty)
                   const Text(
@@ -325,25 +466,90 @@ class _StatisticsPageState extends State<StatisticsPage> {
                   for (final competition in summary.competitions)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
-                      child: Panel(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 11,
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(child: Text(competition.key)),
-                            Text(
-                              '${competition.value} matchs',
-                              style: const TextStyle(
-                                color: AppColors.muted,
-                                fontSize: 12,
-                              ),
+                      child: InkWell(
+                        onTap: () => _selectCompetition(competition.key),
+                        borderRadius: BorderRadius.circular(16),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: _selectedCompetition == competition.key
+                                  ? AppColors.green
+                                  : AppColors.border,
                             ),
-                          ],
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 11,
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(child: Text(competition.key)),
+                              Text(
+                                '${competition.value} matchs',
+                                style: const TextStyle(
+                                  color: AppColors.muted,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Icon(
+                                _selectedCompetition == competition.key
+                                    ? Icons.check_circle_rounded
+                                    : Icons.chevron_right_rounded,
+                                color: _selectedCompetition == competition.key
+                                    ? AppColors.green
+                                    : AppColors.muted,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
+                if (_selectedCompetition != null &&
+                    summary.competitionIds[_selectedCompetition] != null) ...[
+                  const SizedBox(height: 20),
+                  SectionHeading(
+                    title: 'Classement général · $_selectedCompetition',
+                  ),
+                  const SizedBox(height: 10),
+                  FutureBuilder<List<Map<String, dynamic>>>(
+                    future: _loadStandings(
+                      summary.competitionIds[_selectedCompetition]!,
+                    ),
+                    builder: (context, standingsSnapshot) {
+                      if (standingsSnapshot.connectionState ==
+                          ConnectionState.waiting) {
+                        return const Center(
+                          child: CircularProgressIndicator(
+                            color: AppColors.green,
+                          ),
+                        );
+                      }
+                      if (standingsSnapshot.hasError) {
+                        return EmptyState(
+                          icon: Icons.cloud_off_rounded,
+                          title: 'Classement indisponible',
+                          description: '${standingsSnapshot.error}',
+                        );
+                      }
+                      final rows = standingsSnapshot.data ?? const [];
+                      if (rows.isEmpty) {
+                        return const EmptyState(
+                          icon: Icons.leaderboard_rounded,
+                          title: 'Classement pas encore synchronisé',
+                          description:
+                              'Relance la synchronisation des classements pour cette compétition.',
+                        );
+                      }
+                      return _StandingsTable(
+                        rows: rows,
+                        client: widget.client,
+                      );
+                    },
+                  ),
+                ],
               ],
             );
           },
@@ -361,8 +567,12 @@ class _StatsSummary {
     required this.totalXg,
     required this.teamStatMatches,
     required this.playerStatMatches,
-    required this.topPlayers,
+    required this.topScorers,
+    required this.topAssisters,
+    required this.potentialScorers,
+    required this.potentialAssisters,
     required this.competitions,
+    required this.competitionIds,
   });
 
   final int matchCount;
@@ -371,14 +581,109 @@ class _StatsSummary {
   final double totalXg;
   final int teamStatMatches;
   final int playerStatMatches;
-  final List<MapEntry<String, _PlayerSeasonStats>> topPlayers;
+  final List<MapEntry<String, _PlayerSeasonStats>> topScorers;
+  final List<MapEntry<String, _PlayerSeasonStats>> topAssisters;
+  final List<MapEntry<String, _PlayerSeasonStats>> potentialScorers;
+  final List<MapEntry<String, _PlayerSeasonStats>> potentialAssisters;
   final List<MapEntry<String, int>> competitions;
+  final Map<String, String> competitionIds;
+}
+
+class _StandingsTable extends StatelessWidget {
+  const _StandingsTable({required this.rows, required this.client});
+
+  final List<Map<String, dynamic>> rows;
+  final SupabaseClient client;
+
+  @override
+  Widget build(BuildContext context) {
+    int number(Map<String, dynamic> row, String key) =>
+        (row[key] as num?)?.toInt() ?? 0;
+
+    return Panel(
+      padding: const EdgeInsets.all(8),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: DataTable(
+          headingRowHeight: 38,
+          dataRowMinHeight: 40,
+          dataRowMaxHeight: 48,
+          columnSpacing: 18,
+          columns: const [
+            DataColumn(label: Text('#')),
+            DataColumn(label: Text('Équipe')),
+            DataColumn(label: Text('Pts')),
+            DataColumn(label: Text('J')),
+            DataColumn(label: Text('V')),
+            DataColumn(label: Text('N')),
+            DataColumn(label: Text('D')),
+            DataColumn(label: Text('BP')),
+            DataColumn(label: Text('BC')),
+            DataColumn(label: Text('+/-')),
+          ],
+          rows: rows.map((row) {
+            final team = row['team'] as Map<String, dynamic>?;
+            final scored = number(row, 'goals_for');
+            final conceded = number(row, 'goals_against');
+            final teamId = team?['id'] as String?;
+            return DataRow(
+              cells: [
+                DataCell(Text('${number(row, 'position')}')),
+                DataCell(
+                  InkWell(
+                    onTap: teamId == null
+                        ? null
+                        : () => openTeamDetails(context, teamId),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        team?['short_name'] as String? ??
+                            team?['name'] as String? ??
+                            'Équipe',
+                        style: TextStyle(
+                          color: teamId == null
+                              ? AppColors.white
+                              : AppColors.green,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                DataCell(Text('${number(row, 'points')}')),
+                DataCell(Text('${number(row, 'games')}')),
+                DataCell(Text('${number(row, 'wins')}')),
+                DataCell(Text('${number(row, 'draws')}')),
+                DataCell(Text('${number(row, 'losses')}')),
+                DataCell(Text('$scored')),
+                DataCell(Text('$conceded')),
+                DataCell(Text('${scored - conceded}')),
+              ],
+            );
+          }).toList(),
+        ),
+      ),
+    );
+  }
 }
 
 class _PlayerSeasonStats {
   int goals = 0;
   int assists = 0;
   int minutes = 0;
+  int appearances = 0;
+  int recentGoals = 0;
+  int recentAssists = 0;
+  double xg = 0;
+  double xa = 0;
+
+  double get scorerPotential =>
+      (xg > 0 ? xg : goals.toDouble()) / minutes * 90 +
+      recentGoals.clamp(0, 5).toDouble() * 0.1;
+
+  double get assistPotential =>
+      (xa > 0 ? xa : assists.toDouble()) / minutes * 90 +
+      recentAssists.clamp(0, 5).toDouble() * 0.1;
 }
 
 class _PlayerStatRow extends StatelessWidget {
@@ -428,4 +733,130 @@ class _PlayerStatRow extends StatelessWidget {
       ),
     );
   }
+}
+
+Widget _seasonLeaderSection(
+  String title,
+  List<MapEntry<String, _PlayerSeasonStats>> players,
+) {
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      SectionHeading(title: title),
+      const SizedBox(height: 8),
+      if (players.isEmpty)
+        const Panel(
+          child: Text(
+            'Classement indisponible : il faut au moins deux feuilles de match '
+            'synchronisées par joueur pour établir un total de saison.',
+            style: TextStyle(color: AppColors.muted, fontSize: 12),
+          ),
+        )
+      else
+        Panel(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Column(
+            children: [
+              for (var index = 0; index < players.length; index++)
+                _PlayerStatRow(
+                  rank: index + 1,
+                  name: players[index].key,
+                  goals: players[index].value.goals,
+                  assists: players[index].value.assists,
+                  minutes: players[index].value.minutes,
+                ),
+            ],
+          ),
+        ),
+    ],
+  );
+}
+
+Widget _potentialLeaderSection(
+  String title,
+  List<MapEntry<String, _PlayerSeasonStats>> players,
+  double Function(MapEntry<String, _PlayerSeasonStats>) score,
+  String Function(MapEntry<String, _PlayerSeasonStats>) detail,
+) {
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      SectionHeading(title: title),
+      const SizedBox(height: 8),
+      if (players.isEmpty)
+        const Panel(
+          child: Text(
+            'Données insuffisantes : xG/xA ou statistiques de saison et minutes '
+            'de jeu ne sont pas encore synchronisés.',
+            style: TextStyle(color: AppColors.muted, fontSize: 12),
+          ),
+        )
+      else
+        Panel(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Column(
+            children: [
+              for (var index = 0; index < players.length; index++)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 9),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 25,
+                        child: Text(
+                          '${index + 1}',
+                          style: const TextStyle(
+                            color: AppColors.green,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              players[index].key,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12,
+                              ),
+                            ),
+                            Text(
+                              detail(players[index]),
+                              style: const TextStyle(
+                                color: AppColors.muted,
+                                fontSize: 10,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        score(players[index]).toStringAsFixed(2),
+                        style: const TextStyle(
+                          color: AppColors.green,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+    ],
+  );
+}
+
+double _rawStatValue(Map<String, dynamic> stats, List<String> keys) {
+  for (final key in keys) {
+    final value = stats[key];
+    if (value is num) return value.toDouble();
+    if (value is String) {
+      final parsed = double.tryParse(value);
+      if (parsed != null) return parsed;
+    }
+  }
+  return 0;
 }

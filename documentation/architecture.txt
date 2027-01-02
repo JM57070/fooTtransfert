@@ -1,0 +1,37 @@
+L’application est organisée avec **un fichier par page**, des widgets partagés et une couche Supabase. Voici le rôle de chaque écran dans le code actuel.
+
+## Navigation et structure générale
+
+[main.dart](C:/xampp/htdocs/FooTransfert/lib/main.dart) initialise Supabase, définit le thème FooTransfert et démarre l’application.
+
+[app_shell.dart](C:/xampp/htdocs/FooTransfert/lib/pages/app_shell.dart) construit le menu et garde les pages dans un `IndexedStack`. Sur petit écran, le menu est en bas; sur grand écran, il passe à gauche. Les entrées actuelles sont Accueil, Matchs, Live, Transferts, Stats et Profil.
+
+Les couleurs et éléments réutilisés — en-têtes, panneaux, états vides, cartes — se trouvent dans [app_colors.dart](C:/xampp/htdocs/FooTransfert/lib/theme/app_colors.dart) et [common_widgets.dart](C:/xampp/htdocs/FooTransfert/lib/widgets/common_widgets.dart).
+
+## Pages du menu
+
+| Écran | Fichier | Construction et données |
+|---|---|---|
+| **Accueil** | [home_page.dart](C:/xampp/htdocs/FooTransfert/lib/pages/home_page.dart) | Charge les matchs depuis Supabase. Il distingue les rencontres en cours des prochaines rencontres et présente le prochain match en vedette. Le bandeau Mercato utilise encore des données de démonstration. |
+| **Matchs** | [matches_page.dart](C:/xampp/htdocs/FooTransfert/lib/pages/matches_page.dart) | Lit les matchs Supabase de la saison. Les filtres Aujourd’hui, Demain, À venir, Saison et Favoris trient la liste, qui est regroupée par compétition. Les favoris viennent de `favorite_matches`. |
+| **Live** | [matches_page.dart](C:/xampp/htdocs/FooTransfert/lib/pages/matches_page.dart) | Réutilise la page Matchs avec le filtre initial « En cours ». Elle recherche les lignes dont le statut Supabase vaut `live` et relit la base périodiquement. Elle dépend donc de la synchronisation serveur pour recevoir les nouveaux statuts et scores. |
+| **Transferts** | [transfers_page.dart](C:/xampp/htdocs/FooTransfert/lib/pages/transfers_page.dart) | Présente les transferts avec les composants communs, mais les éléments affichés proviennent actuellement de [demo_transfers.dart](C:/xampp/htdocs/FooTransfert/lib/data/demo_transfers.dart). |
+| **Stats** | [statistics_page.dart](C:/xampp/htdocs/FooTransfert/lib/pages/statistics_page.dart) | Lit les matchs, scores, statistiques d’équipe et statistiques joueurs dans Supabase. Les filtres Saison, moitiés de saison et Mois déterminent la période des agrégats. Dans le code local actuel, sélectionner une compétition filtre les chiffres et charge son classement depuis `league_standings`. |
+| **Profil** | [profile_page.dart](C:/xampp/htdocs/FooTransfert/lib/pages/profile_page.dart) | Utilise Supabase Auth pour l’inscription, la connexion et la session, puis lit le profil dans `profiles`. Les notifications et certaines préférences sont encore des emplacements de démonstration. |
+
+## Pages accessibles en ouvrant un élément
+
+Ces écrans ne sont pas des entrées principales du menu. Ils s’ouvrent depuis une rencontre ou une équipe. Le routage est défini dans [app_routes.dart](C:/xampp/htdocs/FooTransfert/lib/navigation/app_routes.dart).
+
+- **Fiche match** — [match_details_page.dart](C:/xampp/htdocs/FooTransfert/lib/pages/match_details_page.dart) : affiche la rencontre, le score, les tendances, les statistiques d’équipe, les joueurs enregistrés et les événements disponibles.
+- **Fiche équipe** — [team_details_page.dart](C:/xampp/htdocs/FooTransfert/lib/pages/team_details_page.dart) : rassemble le classement, le bilan de saison, les matchs, des indicateurs calculés et les statistiques individuelles présentes en base.
+
+Les modèles qui convertissent les lignes Supabase vers les objets utilisés par les pages sont dans [match.dart](C:/xampp/htdocs/FooTransfert/lib/models/match.dart) et [transfer.dart](C:/xampp/htdocs/FooTransfert/lib/models/transfer.dart).
+
+## D’où viennent les données
+
+La fonction serveur [highlightly-sync](C:/xampp/htdocs/FooTransfert/supabase/functions/highlightly-sync/index.ts) appelle Highlightly et écrit dans Supabase. Flutter lit ensuite les tables Supabase; il ne reçoit pas directement la clé Highlightly.
+
+Ça explique deux limites visibles actuellement : Live restera vide tant que Supabase n’a pas reçu de lignes avec `status = 'live'`, et Stats ne peut afficher que les statistiques réellement enregistrées. Les exemples de matchs ont produit certaines statistiques, mais pas encore une couverture complète de la saison.
+
+Dans le code local, la synchronisation Live et son fichier de planning existent, mais leur présence dans le projet ne confirme pas qu’ils soient déployés et programmés dans Supabase. Les probabilités de buteur ne sont pas encore construites : il faut d’abord relier fiablement chaque ligne de statistiques joueur à son équipe et disposer d’un échantillon suffisant.

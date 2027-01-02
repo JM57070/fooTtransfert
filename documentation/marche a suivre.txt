@@ -1,0 +1,89 @@
+On reprend le projet FooTransfert à la racine :
+C:\xampp\htdocs\FooTransfert
+
+CONTEXTE ET SÉCURITÉ
+- Application Flutter avec Supabase et une fonction Edge Highlightly.
+- Le dépôt est sur la branche main.
+- Le commit déjà créé est : a5a588a — « mise à jour des carte statistique ».
+- Des modifications locales supplémentaires sont en cours et ne sont pas encore commitées. Commence par vérifier `git status` et le diff. Ne les écrase pas et ne réinitialise pas le dépôt.
+- La clé HIGHLIGHTLY_API_KEY reste exclusivement dans les secrets Supabase. Ne me la demande pas et ne l’affiche pas.
+- N’utilise pas d’appel Highlightly direct depuis Flutter.
+- L’application est en Flutter; 
+- Ne crée pas de commit supplémentaire sans que je le demande.
+
+ÉTAT CONNU AVANT LA MISE À JOUR DU PC
+Les changements locaux concernent notamment :
+- `lib/pages/app_shell.dart`
+- `lib/pages/home_page.dart`
+- `lib/pages/matches_page.dart`
+- `lib/pages/statistics_page.dart`
+- `lib/widgets/match_card.dart`
+- `supabase/functions/highlightly-sync/index.ts`
+- `supabase/schedule-highlightly-live.sql`
+
+`git diff --check` ne signalait pas d’erreur. Le hot restart et l’analyse complète n’ont pas été confirmés après les dernières modifications; vérifie l’état réel avant de conclure.
+
+PROBLÈMES À RÉSOUDRE
+1. Des matchs sont actuellement en cours, mais ils n’apparaissent ni sur l’accueil ni dans la catégorie Live.
+2. Les cartes de statistiques semblent anciennes ou incomplètes.
+3. Je veux afficher le classement général d’une ligue, avec rang, équipe, points, matchs joués, victoires, nuls, défaites, buts pour/contre et différence de buts. Exemple de présentation :
+   https://www.forebet.com/fr/previsions-de-football-pour-france/league1/standing
+   Garde la charte FooTransfert; ne copie pas le design de Forebet.
+4. Je veux estimer la probabilité qu’un joueur marque lors de son prochain match, à partir de données réelles et avec une indication claire de la taille de l’échantillon.
+
+RAPPEL PRIORITAIRE
+Finalise d’abord ces bases :
+- affichage Live sur l’accueil;
+- classement de ligue dans Stats;
+- association fiable des statistiques individuelles à leur équipe.
+
+L’association joueur-équipe est indispensable avant de calculer des probabilités par match. Ne produis pas de pourcentage artificiel si les données nécessaires manquent.
+
+DIAGNOSTIC DÉJÀ ÉTABLI
+- Flutter filtre les matchs Live à partir des lignes Supabase dont `matches.status = 'live'`. Flutter ne lit pas l’API Highlightly.
+- Le code local de `highlightly-sync` a un mode `live`, mais sa présence dans le dépôt ne prouve pas qu’il soit déployé en production.
+- `supabase/schedule-highlightly-live.sql` existe localement; vérifie si le job correspondant a réellement été créé dans `cron.job`.
+- Le planning Live présent dans ce fichier est toutes les deux heures. Cela ne permet pas une expérience proche du direct.
+- L’API Highlightly `/matches` renvoie le statut et le score; c’est notre synchronisation serveur qui doit les écrire dans Supabase. Documentation :
+  https://highlightly.net/football-api/documentation/matches/
+- Les classements sont déjà stockés dans `league_standings` (un comptage SQL précédent renvoyait 78 lignes). Vérifie les données actuelles et les saisons avant de conclure qu’elles sont à jour. Highlightly précise qu’un classement peut prendre jusqu’à une heure après un match pour refléter le résultat :
+  https://highlightly.net/football-api/documentation/standings/
+- L’écran Stats affichait seulement des agrégats de matchs et de statistiques déjà présents. Un comptage antérieur montrait des statistiques détaillées pour environ un match d’exemple : les nombres affichés peuvent donc être exacts pour la base, mais ne représentent pas encore toute la saison.
+- La synchronisation `upcoming` enregistre les résumés de matchs. Les événements et statistiques détaillées sont ingérés via le mode `match_ids`; demander un box-score ajoute un appel Highlightly par match.
+- L’offre BASIC est limitée en requêtes. Mesure la pagination et le coût réel avant de programmer une fréquence Live agressive. Ne programme pas une ingestion de toutes les fiches détaillées de la saison sans budget de requêtes.
+
+PLAN DE TRAVAIL DEMANDÉ
+1. Inspecter le dépôt, les modifications locales, la version Flutter disponible et les migrations présentes. Vérifier également l’état du planning Supabase sans afficher de secrets.
+2. Finaliser l’interface :
+   - l’accueil doit présenter les matchs Live synchronisés avec leur score;
+   - la catégorie Live doit utiliser des données Supabase et se rafraîchir sans requête Highlightly depuis Flutter;
+   - Stats doit proposer une actualisation explicite;
+   - cliquer une compétition doit afficher ses statistiques filtrées et son classement général si des lignes de classement existent;
+   - afficher clairement quand les données ne sont pas encore synchronisées, au lieu de présenter ces valeurs comme complètes.
+3. Corriger et documenter le flux Live :
+   - confirmer que la fonction Edge actuellement déployée contient le mode `live`;
+   - confirmer si le job cron est présent et actif;
+   - préparer une exécution manuelle unique pour synchroniser aujourd’hui;
+   - fournir une cadence réaliste en tenant compte des pages Highlightly, du quota BASIC, du job `upcoming` et du job de classement;
+   - après synchronisation, vérifier que les matchs actuellement en cours apparaissent en base avec `status = 'live'` et des scores.
+4. Finaliser la couverture des statistiques :
+   - ajouter une migration nullable `team_id` à `player_match_stats`, avec clé étrangère et index;
+   - adapter l’ingestion du box-score pour enregistrer l’équipe du groupe de joueurs;
+   - prévoir la resynchronisation des anciennes statistiques dont `team_id` est NULL;
+   - mettre en place une ingestion incrémentale bornée des matchs terminés, avec un budget de requêtes explicite.
+5. Implémenter l’estimation de buteur seulement après avoir vérifié les données :
+   - utiliser l’xG joueur par minute, les minutes jouées et plusieurs apparitions récentes;
+   - utiliser les compositions quand elles sont disponibles pour mieux estimer les minutes prévues;
+   - afficher la méthode, la période et le nombre de matchs observés;
+   - afficher « données insuffisantes » si l’échantillon ou les xG sont insuffisants;
+   - présenter cela comme une estimation FooTransfert, pas comme une certitude.
+6. Valider les fichiers Dart modifiés avec format/analyse ou un hot restart. Ne lance pas les tests automatisés sauf si je le demande.
+7. Avant une opération de production, montrer précisément les migrations, le déploiement et les SQL cron concernés. Ne suppose pas qu’un changement local est déjà en production. La CLI installée n’accepte pas toujours `--linked`; vérifier sa version et utiliser les options qu’elle expose.
+
+À LA FIN
+Dis-moi clairement :
+- ce qui a été modifié localement;
+- ce qui a été validé;
+- ce qui reste à déployer ou exécuter dans le SQL Editor;
+- le coût estimé en appels API pour les plannings proposés;
+- comment tester Live, le classement et les statistiques dans l’application.

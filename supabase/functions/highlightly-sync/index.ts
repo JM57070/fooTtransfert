@@ -25,6 +25,7 @@ const UEFA_INTERNATIONAL_LEAGUES = new Set([
 ]);
 const MAX_MATCH_IDS_PER_CALL = 20;
 const MAX_UPCOMING_DAYS = 7;
+const MAX_PLAYER_STATS_BACKFILL_MATCHES = 5;
 const MATCH_PAGE_SIZE = 100;
 const MAX_MATCH_PAGES_PER_DATE = 20;
 
@@ -70,16 +71,28 @@ Deno.serve(async (request) => {
     if (body.mode === "date") {
       return jsonResponse(await syncDate(body.date));
     }
+    if (body.mode === "live") {
+      const result = await syncDate(parisDateToday());
+      return jsonResponse({
+        mode: "live",
+        date: result.date,
+        scanned: result.scanned,
+        europeanMatches: result.europeanMatches,
+      });
+    }
     if (body.mode === "upcoming") {
       return jsonResponse(await syncUpcoming(body.startDate, body.days));
     }
     if (body.mode === "match_ids") {
       return jsonResponse(await syncMatchIds(body.matchIds, body.includeBoxScore));
     }
+    if (body.mode === "player_stats_backfill") {
+      return jsonResponse(await syncMissingPlayerStats(body.limit));
+    }
     if (body.mode === "standings") {
       return jsonResponse(await syncStandings(body.leagueIds));
     }
-    return jsonResponse({ error: "mode must be 'date', 'upcoming', 'match_ids' or 'standings'." }, 400);
+    return jsonResponse({ error: "mode must be 'date', 'live', 'upcoming', 'match_ids', 'player_stats_backfill' or 'standings'." }, 400);
   } catch (error) {
     console.error("Highlightly sync failed:", error);
     return jsonResponse(
@@ -333,6 +346,47 @@ async function syncMatchIds(value: unknown, includeBoxScoreValue: unknown) {
   return { mode: "match_ids", includeBoxScore, matches: result };
 }
 
+async function syncMissingPlayerStats(limitValue: unknown) {
+  const limit = limitValue === undefined ? MAX_PLAYER_STATS_BACKFILL_MATCHES : numberOrNull(limitValue);
+  if (limit === null || limit < 1 || limit > MAX_PLAYER_STATS_BACKFILL_MATCHES) {
+    throw new SyncRequestError(`limit must be between 1 and ${MAX_PLAYER_STATS_BACKFILL_MATCHES}.`);
+  }
+  const now = new Date();
+  const seasonStartYear = now.getUTCMonth() >= 6
+    ? now.getUTCFullYear()
+    : now.getUTCFullYear() - 1;
+  const matchIds: string[] = [];
+  const pageSize = 100;
+  let offset = 0;
+  while (matchIds.length < limit && offset < 20000) {
+    const { data, error } = await supabase
+      .from("matches")
+      .select("external_id,player_stats:player_match_stats(id,team_id)")
+      .eq("status", "finished")
+      .gte("kickoff_at", `${seasonStartYear}-07-01T00:00:00.000Z`)
+      .lt("kickoff_at", now.toISOString())
+      .order("kickoff_at", { ascending: true })
+      .range(offset, offset + pageSize - 1);
+    if (error) throw error;
+    const page = array(data);
+    for (const value of page) {
+      const row = asObject(value);
+      const stats = array(row.player_stats);
+      if (stats.length > 0 && !stats.some((stat) => asObject(stat).team_id == null)) continue;
+      const externalId = nullableString(row.external_id);
+      if (externalId && /^\d{1,15}$/.test(externalId)) matchIds.push(externalId);
+      if (matchIds.length >= limit) break;
+    }
+    if (page.length < pageSize) break;
+    offset += pageSize;
+  }
+  if (matchIds.length === 0) {
+    return { mode: "player_stats_backfill", matches: [], apiRequests: 0 };
+  }
+  const result = await syncMatchIds(matchIds, true);
+  return { ...result, mode: "player_stats_backfill", apiRequests: matchIds.length * 2 };
+}
+
 async function upsertMatchSummary(match: JsonObject) {
   const league = asObject(match.league);
   const home = asObject(match.homeTeam);
@@ -395,14 +449,33 @@ async function upsertCompetition(row: JsonObject) {
 async function upsertTeam(team: JsonObject) {
   const externalId = numberOrNull(team.id);
   if (externalId === null) throw new Error("Highlightly team has no numeric ID.");
+  const venue = asObject(team.venue) ?? asObject(team.stadium);
+  const coach = asObject(team.coach) ?? asObject(team.manager);
+  const row: JsonObject = {
+    external_id: String(externalId),
+    name: stringOr(team.name, `Team ${externalId}`),
+    logo_url: nullableString(team.logo),
+    updated_at: new Date().toISOString(),
+  };
+  const stadium = nullableString(team.stadium) ??
+    nullableString(venue?.name);
+  const city = nullableString(team.city) ??
+    nullableString(venue?.city) ??
+    nullableString(asObject(venue?.location)?.city);
+  const coachName = nullableString(team.coach) ??
+    nullableString(team.manager) ??
+    nullableString(coach?.name) ??
+    nullableString(coach?.fullName);
+  const president = nullableString(team.president) ??
+    nullableString(team.chairman) ??
+    nullableString(asObject(team.president)?.name);
+  if (stadium) row.stadium = stadium;
+  if (city) row.city = city;
+  if (coachName) row.coach = coachName;
+  if (president) row.president = president;
   const { data, error } = await supabase
     .from("teams")
-    .upsert({
-      external_id: String(externalId),
-      name: stringOr(team.name, `Team ${externalId}`),
-      logo_url: nullableString(team.logo),
-      updated_at: new Date().toISOString(),
-    }, { onConflict: "external_id" })
+    .upsert(row, { onConflict: "external_id" })
     .select("id")
     .single();
   if (error) throw error;
@@ -533,6 +606,9 @@ async function upsertBoxScore(matchId: string, value: unknown) {
   const rows = [];
   for (const teamValue of teams) {
     const teamBox = asObject(teamValue);
+    const team = asObject(teamBox.team);
+    const externalTeamId = numberOrNull(team.id);
+    const localTeamId = externalTeamId === null ? null : (await upsertTeam(team)).id as string;
     for (const playerValue of array(teamBox.players)) {
       const player = asObject(playerValue);
       const playerId = await upsertPlayer(player);
@@ -541,6 +617,7 @@ async function upsertBoxScore(matchId: string, value: unknown) {
       rows.push({
         match_id: matchId,
         player_id: playerId,
+        team_id: localTeamId,
         minutes_played: numberOrNull(player.minutesPlayed),
         goals: numberOrNull(stats.goalsScored) ?? 0,
         assists: numberOrNull(stats.assists) ?? 0,
@@ -621,7 +698,7 @@ function parisDateToday() {
 
 function matchStatus(value: unknown) {
   const state = typeof value === "string" ? value.toLowerCase() : "";
-  if (["first half", "second half", "half time", "extra time", "break time", "penalties", "in progress", "interrupted"].includes(state)) return "live";
+  if (["first half", "second half", "half time", "extra time", "break time", "penalties", "in progress", "interrupted", "suspended"].includes(state)) return "live";
   if (["finished", "finished after penalties", "finished after extra time", "awarded"].includes(state)) return "finished";
   if (state === "postponed") return "postponed";
   if (state === "cancelled") return "cancelled";

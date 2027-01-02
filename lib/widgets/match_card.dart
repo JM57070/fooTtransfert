@@ -21,6 +21,9 @@ class MatchCard extends StatelessWidget {
     this.onOpenTeam,
     this.homeTeamId,
     this.awayTeamId,
+    this.status = 'scheduled',
+    this.homeScore,
+    this.awayScore,
   });
 
   final String league;
@@ -38,6 +41,9 @@ class MatchCard extends StatelessWidget {
   final ValueChanged<String>? onOpenTeam;
   final String? homeTeamId;
   final String? awayTeamId;
+  final String status;
+  final int? homeScore;
+  final int? awayScore;
 
   @override
   Widget build(BuildContext context) {
@@ -64,13 +70,16 @@ class MatchCard extends StatelessWidget {
                       style: TextStyle(color: AppColors.muted, fontSize: 12),
                     ),
                   ),
-                  Text(
-                    time,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
+                  if (status == 'live')
+                    const LiveBadge(label: 'EN DIRECT')
+                  else
+                    Text(
+                      time,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
                   if (onFavorite != null) ...[
                     const SizedBox(width: 8),
                     IconButton(
@@ -102,11 +111,21 @@ class MatchCard extends StatelessWidget {
                           : () => onOpenTeam!(homeTeamId!),
                     ),
                   ),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 8),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
                     child: Text(
-                      'VS',
-                      style: TextStyle(color: AppColors.muted, fontSize: 11),
+                      status == 'live' && homeScore != null && awayScore != null
+                          ? '$homeScore - $awayScore'
+                          : 'VS',
+                      style: TextStyle(
+                        color: status == 'live'
+                            ? AppColors.green
+                            : AppColors.muted,
+                        fontSize: status == 'live' ? 16 : 11,
+                        fontWeight: status == 'live'
+                            ? FontWeight.w900
+                            : FontWeight.normal,
+                      ),
                     ),
                   ),
                   Expanded(
@@ -123,23 +142,32 @@ class MatchCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 14),
-              Row(
-                children: [
-                  Text(
-                    'Tendance 1 · N · 2',
+              if (status == 'live')
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Score du match en direct',
                     style: TextStyle(color: AppColors.muted, fontSize: 11),
                   ),
-                  const Spacer(),
-                  Text(
-                    probability,
-                    style: const TextStyle(
-                      color: AppColors.green,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
+                )
+              else
+                Row(
+                  children: [
+                    const Text(
+                      'Tendance 1 · N · 2',
+                      style: TextStyle(color: AppColors.muted, fontSize: 11),
                     ),
-                  ),
-                ],
-              ),
+                    const Spacer(),
+                    Text(
+                      probability,
+                      style: const TextStyle(
+                        color: AppColors.green,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
             ],
           ),
         ),

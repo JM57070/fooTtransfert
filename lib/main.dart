@@ -57,7 +57,19 @@ class FooTransfertApp extends StatelessWidget {
         ),
       ),
       home: AppShell(client: client),
-      onGenerateRoute: (settings) => generateAppRoute(client, settings),
+      onGenerateRoute: (settings) {
+        if (settings.name == '/match' || settings.name == '/team') {
+          return MaterialPageRoute<void>(
+            settings: settings,
+            builder: (_) => AppShell(
+              client: client,
+              initialContentRoute: settings.name,
+              initialContentArguments: settings.arguments,
+            ),
+          );
+        }
+        return generateAppRoute(client, settings);
+      },
     );
   }
 }

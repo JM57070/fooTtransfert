@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../navigation/app_routes.dart';
 import '../theme/app_colors.dart';
 import '../widgets/common_widgets.dart';
 import 'home_page.dart';
@@ -18,15 +19,23 @@ class _Destination {
 const _destinations = [
   _Destination('Accueil', Icons.home_rounded),
   _Destination('Matchs', Icons.sports_soccer_rounded),
+  _Destination('Live', Icons.radio_button_checked_rounded),
   _Destination('Transferts', Icons.swap_horiz_rounded),
   _Destination('Stats', Icons.bar_chart_rounded),
   _Destination('Profil', Icons.person_rounded),
 ];
 
 class AppShell extends StatefulWidget {
-  const AppShell({super.key, required this.client});
+  const AppShell({
+    super.key,
+    required this.client,
+    this.initialContentRoute,
+    this.initialContentArguments,
+  });
 
   final SupabaseClient client;
+  final String? initialContentRoute;
+  final Object? initialContentArguments;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -34,9 +43,57 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   int _selectedIndex = 0;
+  final _contentNavigatorKey = GlobalKey<NavigatorState>();
+  final ValueNotifier<int> _selectedTab = ValueNotifier(0);
 
   void _selectTab(int index) {
+    final navigator = _contentNavigatorKey.currentState;
+    if (navigator != null && navigator.canPop()) {
+      navigator.popUntil((route) => route.isFirst);
+    }
     setState(() => _selectedIndex = index);
+    _selectedTab.value = index;
+  }
+
+  @override
+  void dispose() {
+    _selectedTab.dispose();
+    super.dispose();
+  }
+
+  Route<dynamic>? _generateContentRoute(RouteSettings settings) {
+    if (settings.name == Navigator.defaultRouteName) {
+      return MaterialPageRoute<void>(
+        settings: settings,
+        builder: (_) => ValueListenableBuilder<int>(
+          valueListenable: _selectedTab,
+          builder: (context, selectedIndex, _) {
+            return IndexedStack(
+              index: selectedIndex,
+              children: [
+                HomePage(
+                  client: widget.client,
+                  onOpenMatches: () => _selectTab(1),
+                ),
+                MatchesPage(client: widget.client),
+                MatchesPage(client: widget.client, initialFilter: 'En cours'),
+                const TransfersPage(),
+                StatisticsPage(client: widget.client),
+                ProfilePage(client: widget.client),
+              ],
+            );
+          },
+        ),
+      );
+    }
+
+    final routeSettings = settings.name == widget.initialContentRoute
+        ? RouteSettings(
+            name: settings.name,
+            arguments: widget.initialContentArguments,
+          )
+        : settings;
+    return generateAppRoute(widget.client, routeSettings);
   }
 
   @override
@@ -44,13 +101,12 @@ class _AppShellState extends State<AppShell> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= 900;
-        final pages = [
-          HomePage(client: widget.client, onOpenMatches: () => _selectTab(1)),
-          MatchesPage(client: widget.client),
-          const TransfersPage(),
-          StatisticsPage(client: widget.client),
-          ProfilePage(client: widget.client),
-        ];
+        final contentNavigator = Navigator(
+          key: _contentNavigatorKey,
+          initialRoute:
+              widget.initialContentRoute ?? Navigator.defaultRouteName,
+          onGenerateRoute: _generateContentRoute,
+        );
 
         if (wide) {
           return Scaffold(
@@ -69,10 +125,7 @@ class _AppShellState extends State<AppShell> {
                           child: Center(
                             child: ConstrainedBox(
                               constraints: const BoxConstraints(maxWidth: 1180),
-                              child: IndexedStack(
-                                index: _selectedIndex,
-                                children: pages,
-                              ),
+                              child: contentNavigator,
                             ),
                           ),
                         ),
@@ -90,14 +143,14 @@ class _AppShellState extends State<AppShell> {
             preferredSize: Size.fromHeight(68),
             child: _TopBar(),
           ),
-          body: IndexedStack(index: _selectedIndex, children: pages),
+          body: contentNavigator,
           bottomNavigationBar: NavigationBar(
             height: 68,
             selectedIndex: _selectedIndex,
             onDestinationSelected: _selectTab,
             backgroundColor: AppColors.surface,
             indicatorColor: AppColors.green.withValues(alpha: 0.14),
-            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+            labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
             destinations: _destinations
                 .map(
                   (item) => NavigationDestination(

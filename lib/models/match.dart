@@ -11,6 +11,7 @@ class Match {
     this.awayLogoUrl,
     this.id,
     this.externalId,
+    this.competitionId,
     this.kickoffAt,
     this.status = 'scheduled',
     this.homeScore,
@@ -30,6 +31,7 @@ class Match {
 
     return Match(
       id: row['id'] as String,
+      competitionId: row['competition_id'] as String?,
       kickoffAt: kickoffAt,
       league: competition?['name'] as String? ?? 'Compétition',
       time:
@@ -103,6 +105,7 @@ class Match {
 
   final String? id;
   final String? externalId;
+  final String? competitionId;
   final DateTime? kickoffAt;
   final String status;
   final int? homeScore;

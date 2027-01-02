@@ -5,6 +5,7 @@ import 'package:http/testing.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:foo_transfert/main.dart';
+import 'package:foo_transfert/models/match.dart';
 
 void main() {
   late SupabaseClient client;

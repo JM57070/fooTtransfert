@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -24,74 +26,119 @@ class TeamDetailsPage extends StatefulWidget {
 
 class _TeamDetailsPageState extends State<TeamDetailsPage> {
   late final Future<Map<String, dynamic>?> _teamFuture = _loadTeam();
-  String _period = 'Saison';
+  int? _selectedSeasonYear = DateTime.now().month >= 7
+      ? DateTime.now().year
+      : DateTime.now().year - 1;
+  String? _selectedCompetitionId;
 
   Future<Map<String, dynamic>?> _loadTeam() async {
-    final team = await widget.client
-        .from('teams')
-        .select('id,external_id,name,short_name,logo_url')
-        .eq('id', widget.teamId)
-        .maybeSingle();
+    Map<String, dynamic>? team;
+    try {
+      final row = await widget.client
+          .from('teams')
+          .select(
+            'id,external_id,name,short_name,logo_url,stadium,city,coach,president',
+          )
+          .eq('id', widget.teamId)
+          .maybeSingle();
+      team = row == null ? null : Map<String, dynamic>.from(row);
+    } on PostgrestException catch (error) {
+      if (!_isUnknownColumn(error)) rethrow;
+      final row = await widget.client
+          .from('teams')
+          .select('id,external_id,name,short_name,logo_url')
+          .eq('id', widget.teamId)
+          .maybeSingle();
+      team = row == null ? null : Map<String, dynamic>.from(row);
+    }
     if (team == null) return null;
 
-    final matchRows = await widget.client
-        .from('matches')
-        .select(
-          'id,external_id,kickoff_at,status,home_score,away_score,'
-          'competition:competitions(name),'
-          'home_team:teams!matches_home_team_id_fkey(id,external_id,name,short_name,logo_url),'
-          'away_team:teams!matches_away_team_id_fkey(id,external_id,name,short_name,logo_url),'
-          'predictions(market,pick,confidence,model_version,computed_at)',
-        )
-        .or('home_team_id.eq.${widget.teamId},away_team_id.eq.${widget.teamId}')
-        .order('kickoff_at', ascending: false)
-        .limit(100);
-    final statRows = await widget.client
-        .from('team_match_stats')
-        .select(
-          'match_id,possession,shots,shots_on_target,xg,goals,goals_conceded,'
-          'match:matches!inner(kickoff_at)',
-        )
-        .eq('team_id', widget.teamId)
-        .order('updated_at', ascending: false)
-        .limit(100);
-    final recentMatchIds = asMapList(matchRows)
-        .take(100)
-        .map((row) => row['id'])
-        .whereType<String>()
-        .toList();
-    final playerRows = recentMatchIds.isEmpty
-        ? <Map<String, dynamic>>[]
-        : asMapList(await widget.client
-            .from('player_match_stats')
-            .select(
-              'player_id,goals,assists,minutes_played,raw_stats,'
-              'player:players(full_name,photo_url),'
-              'match:matches!inner(kickoff_at,home_team_id,away_team_id)',
-            )
-            .inFilter('match_id', recentMatchIds)
-            .order('updated_at', ascending: false)
-            .limit(1000));
-    List<Map<String, dynamic>> standingRows = [];
-    try {
-      standingRows = asMapList(await widget.client
-          .from('league_standings')
+    const pageSize = 500;
+    final matchRows = <dynamic>[];
+    var matchOffset = 0;
+    while (true) {
+      final page = await widget.client
+          .from('matches')
           .select(
-            'season,group_name,position,points,games,wins,draws,losses,'
-            'goals_for,goals_against,home_stats,away_stats,'
-            'competition:competitions(name,logo_url)',
+            'id,external_id,competition_id,kickoff_at,status,home_score,away_score,'
+            'competition:competitions(id,name,season),'
+            'home_team:teams!matches_home_team_id_fkey(id,external_id,name,short_name,logo_url),'
+            'away_team:teams!matches_away_team_id_fkey(id,external_id,name,short_name,logo_url),'
+            'predictions(market,pick,confidence,model_version,computed_at)',
+          )
+          .or(
+            'home_team_id.eq.${widget.teamId},away_team_id.eq.${widget.teamId}',
+          )
+          .order('kickoff_at', ascending: false)
+          .range(matchOffset, matchOffset + pageSize - 1);
+      matchRows.addAll(page);
+      if (page.length < pageSize) break;
+      matchOffset += pageSize;
+    }
+
+    final statRows = <dynamic>[];
+    var statsOffset = 0;
+    while (true) {
+      final page = await widget.client
+          .from('team_match_stats')
+          .select(
+            'match_id,possession,shots,shots_on_target,xg,goals,goals_conceded,'
+            'match:matches!inner(kickoff_at,competition_id)',
           )
           .eq('team_id', widget.teamId)
-          .order('season', ascending: false)
-          .order('position'));
+          .range(statsOffset, statsOffset + pageSize - 1);
+      statRows.addAll(page);
+      if (page.length < pageSize) break;
+      statsOffset += pageSize;
+    }
+
+    final playerRows = <dynamic>[];
+    var playersOffset = 0;
+    var playerStatsAvailable = true;
+    try {
+      while (true) {
+        final page = await widget.client
+            .from('player_match_stats')
+            .select(
+              'player_id,team_id,goals,assists,minutes_played,raw_stats,'
+              'player:players(full_name,photo_url,position),'
+              'match:matches!inner(kickoff_at,competition_id)',
+            )
+            .eq('team_id', widget.teamId)
+            .order('updated_at', ascending: false)
+            .range(playersOffset, playersOffset + pageSize - 1);
+        playerRows.addAll(page);
+        if (page.length < pageSize) break;
+        playersOffset += pageSize;
+      }
+    } on PostgrestException catch (error) {
+      if (!_isUnknownColumn(error)) rethrow;
+      playerRows.clear();
+      playerStatsAvailable = false;
+    }
+    List<Map<String, dynamic>> standingRows = [];
+    try {
+      standingRows = asMapList(
+        await widget.client
+            .from('league_standings')
+            .select(
+              'season,group_name,position,points,games,wins,draws,losses,'
+              'goals_for,goals_against,home_stats,away_stats,'
+              'competition:competitions(id,name,logo_url)',
+            )
+            .eq('team_id', widget.teamId)
+            .order('season', ascending: false)
+            .order('position'),
+      );
     } on PostgrestException catch (error) {
       if (error.code != 'PGRST205' && error.code != '42P01') rethrow;
     }
     return {
-      'team': Map<String, dynamic>.from(team),
+      'team': team,
       'matches': matchRows,
       'stats': statRows,
       'players': playerRows,
+      'playerStatsAvailable': playerStatsAvailable,
       'standings': standingRows,
     };
   }
@@ -140,26 +187,90 @@ class _TeamDetailsPageState extends State<TeamDetailsPage> {
 
   Widget _buildTeam(Map<String, dynamic> data) {
     final team = asMap(data['team'])!;
-    final matches = asMapList(data['matches']).map(Match.fromSupabase).toList();
+    final matchRows = asMapList(data['matches']);
+    final matches = matchRows.map(Match.fromSupabase).toList()
+      ..sort(
+        (a, b) =>
+            (b.kickoffAt ?? DateTime(1)).compareTo(a.kickoffAt ?? DateTime(1)),
+      );
     final stats = asMapList(data['stats']);
     final playerRows = asMapList(data['players']);
+    final playerStatsAvailable = data['playerStatsAvailable'] as bool? ?? true;
     final standings = asMapList(data['standings']);
-    final seasonStanding = standings.isEmpty ? null : standings.first;
-    final cutoff = switch (_period) {
-      '30 jours' => DateTime.now().subtract(const Duration(days: 30)),
-      '6 mois' => DateTime.now().subtract(const Duration(days: 183)),
-      'Saison' => DateTime(DateTime.now().month >= 7
-          ? DateTime.now().year
-          : DateTime.now().year - 1, 7),
-      _ => null,
-    };
-    final finished = matches.where(
+    final seasonYears =
+        matches
+            .map((match) => _seasonStartYear(match.kickoffAt))
+            .whereType<int>()
+            .toSet()
+            .toList()
+          ..sort((a, b) => b.compareTo(a));
+    if (_selectedSeasonYear != null &&
+        !seasonYears.contains(_selectedSeasonYear)) {
+      seasonYears.add(_selectedSeasonYear!);
+      seasonYears.sort((a, b) => b.compareTo(a));
+    }
+    final competitionOptions = <String, String>{};
+    for (final row in matchRows) {
+      final competitionId = row['competition_id'] as String?;
+      final competition = asMap(row['competition']);
+      final competitionName = competition?['name'] as String?;
+      if (competitionId != null && competitionName != null) {
+        competitionOptions[competitionId] = competitionName;
+      }
+    }
+
+    bool matchInScope(Match match) {
+      if (_selectedSeasonYear != null &&
+          _seasonStartYear(match.kickoffAt) != _selectedSeasonYear) {
+        return false;
+      }
+      if (_selectedCompetitionId != null &&
+          match.competitionId != _selectedCompetitionId) {
+        return false;
+      }
+      return true;
+    }
+
+    bool rowInScope(Map<String, dynamic> row) {
+      final match = asMap(row['match']);
+      final kickoffAt = DateTime.tryParse(
+        match?['kickoff_at'] as String? ?? '',
+      );
+      if (_selectedSeasonYear != null &&
+          _seasonStartYear(kickoffAt) != _selectedSeasonYear) {
+        return false;
+      }
+      return _selectedCompetitionId == null ||
+          match?['competition_id'] == _selectedCompetitionId;
+    }
+
+    final scopedMatches = matches.where(matchInScope).toList();
+    final scopedStandings =
+        standings.where((standing) {
+          if (_selectedSeasonYear != null &&
+              (standing['season'] as num?)?.toInt() != _selectedSeasonYear) {
+            return false;
+          }
+          final competition = asMap(standing['competition']);
+          return _selectedCompetitionId == null ||
+              competition?['id'] == _selectedCompetitionId;
+        }).toList()..sort((a, b) {
+          final seasonCompare = ((b['season'] as num?)?.toInt() ?? 0).compareTo(
+            (a['season'] as num?)?.toInt() ?? 0,
+          );
+          if (seasonCompare != 0) return seasonCompare;
+          return ((a['position'] as num?)?.toInt() ?? 9999).compareTo(
+            (b['position'] as num?)?.toInt() ?? 9999,
+          );
+        });
+    final seasonStanding = scopedStandings.isEmpty
+        ? null
+        : scopedStandings.first;
+    final finished = scopedMatches.where(
       (match) =>
           match.status == 'finished' &&
           match.homeScore != null &&
-          match.awayScore != null &&
-          (cutoff == null ||
-              (match.kickoffAt != null && !match.kickoffAt!.isBefore(cutoff))),
+          match.awayScore != null,
     );
     var wins = 0;
     var draws = 0;
@@ -180,44 +291,13 @@ class _TeamDetailsPageState extends State<TeamDetailsPage> {
         losses++;
       }
     }
-    final periodStats = stats.where((row) {
-      if (cutoff == null) return true;
-      final match = asMap(row['match']);
-      final kickoffAt = DateTime.tryParse(match?['kickoff_at'] as String? ?? '');
-      return kickoffAt != null && !kickoffAt.isBefore(cutoff);
-    }).toList();
-    final playerTotals = <String, Map<String, dynamic>>{};
-    for (final row in playerRows) {
-      final match = asMap(row['match']);
-      final kickoffAt = DateTime.tryParse(match?['kickoff_at'] as String? ?? '');
-      final belongsToTeam = match?['home_team_id'] == widget.teamId ||
-          match?['away_team_id'] == widget.teamId;
-      if (!belongsToTeam ||
-          (cutoff != null && (kickoffAt == null || kickoffAt.isBefore(cutoff)))) {
-        continue;
-      }
-      final playerId = row['player_id'] as String?;
-      final player = asMap(row['player']);
-      if (playerId == null || player == null) continue;
-      final total = playerTotals.putIfAbsent(playerId, () => {
-            'name': player['full_name'] ?? 'Joueur',
-            'goals': 0,
-            'assists': 0,
-            'minutes': 0,
-            'xg': 0.0,
-            'xa': 0.0,
-          });
-      total['goals'] = (total['goals'] as int) + ((row['goals'] as num?)?.toInt() ?? 0);
-      total['assists'] =
-          (total['assists'] as int) + ((row['assists'] as num?)?.toInt() ?? 0);
-      total['minutes'] = (total['minutes'] as int) +
-          ((row['minutes_played'] as num?)?.toInt() ?? 0);
-      final rawStats = asMap(row['raw_stats']) ?? const {};
-      total['xg'] = (total['xg'] as double) +
-          ((rawStats['expectedGoals'] as num?)?.toDouble() ?? 0);
-      total['xa'] = (total['xa'] as double) +
-          ((rawStats['expectedAssists'] as num?)?.toDouble() ?? 0);
-    }
+
+    final periodStats = stats.where(rowInScope).toList();
+    final rosterTotals = _aggregatePlayerRows(playerRows, widget.teamId);
+    final playerTotals = _aggregatePlayerRows(
+      playerRows.where(rowInScope).toList(),
+      widget.teamId,
+    );
     final topPlayers = playerTotals.values.toList()
       ..sort((a, b) {
         final goalsOrder = (b['goals'] as int).compareTo(a['goals'] as int);
@@ -225,18 +305,37 @@ class _TeamDetailsPageState extends State<TeamDetailsPage> {
             ? goalsOrder
             : (b['assists'] as int).compareTo(a['assists'] as int);
       });
+    final rosterByPosition = <String, List<Map<String, dynamic>>>{
+      'Gardiens': [],
+      'Défenseurs': [],
+      'Milieux': [],
+      'Attaquants': [],
+      'Autres postes': [],
+    };
+    for (final player in rosterTotals.values) {
+      rosterByPosition[_positionGroup(player['position'] as String? ?? '')]!
+          .add(player);
+    }
+    for (final players in rosterByPosition.values) {
+      players.sort(
+        (a, b) => (a['name'] as String).compareTo(b['name'] as String),
+      );
+    }
     final averageXg = _average(periodStats, 'xg');
     final averagePossession = _average(periodStats, 'possession');
     final averageShots = _average(periodStats, 'shots');
     final displayedWins = (seasonStanding?['wins'] as num?)?.toInt() ?? wins;
     final displayedDraws = (seasonStanding?['draws'] as num?)?.toInt() ?? draws;
-    final displayedLosses = (seasonStanding?['losses'] as num?)?.toInt() ?? losses;
+    final displayedLosses =
+        (seasonStanding?['losses'] as num?)?.toInt() ?? losses;
     final displayedGoalsFor =
         (seasonStanding?['goals_for'] as num?)?.toInt() ?? goalsFor;
     final displayedGoalsAgainst =
         (seasonStanding?['goals_against'] as num?)?.toInt() ?? goalsAgainst;
-    final gamesPlayed = (seasonStanding?['games'] as num?)?.toInt() ?? 0;
-    final points = (seasonStanding?['points'] as num?)?.toInt() ?? 0;
+    final gamesPlayed =
+        (seasonStanding?['games'] as num?)?.toInt() ?? finished.length;
+    final points =
+        (seasonStanding?['points'] as num?)?.toInt() ?? wins * 3 + draws;
     final pointsPerMatch = gamesPlayed == 0 ? null : points / gamesPlayed;
     final goalsForPerMatch = gamesPlayed == 0
         ? null
@@ -244,12 +343,12 @@ class _TeamDetailsPageState extends State<TeamDetailsPage> {
     final goalsAgainstPerMatch = gamesPlayed == 0
         ? null
         : displayedGoalsAgainst / gamesPlayed;
-    final winRate = gamesPlayed == 0
-        ? null
-        : displayedWins * 100 / gamesPlayed;
-    final recent = matches.where((match) => match.status == 'finished').take(5);
+    final winRate = gamesPlayed == 0 ? null : displayedWins * 100 / gamesPlayed;
+    final recent = scopedMatches
+        .where((match) => match.status == 'finished')
+        .take(5);
     final upcoming =
-        matches
+        scopedMatches
             .where(
               (match) =>
                   (match.status == 'scheduled' ||
@@ -275,23 +374,99 @@ class _TeamDetailsPageState extends State<TeamDetailsPage> {
               child: PageHeading(
                 eyebrow: 'FICHE ÉQUIPE',
                 title: teamName,
-                subtitle: '${matches.length} matchs récents enregistrés',
+                subtitle: '${matches.length} matchs enregistrés',
               ),
             ),
           ],
         ),
         const SizedBox(height: 20),
+        const SectionHeading(title: 'Informations du club'),
+        const SizedBox(height: 9),
+        Panel(
+          child: Column(
+            children: [
+              _ClubInfoRow(label: 'Stade', value: team['stadium'] as String?),
+              _ClubInfoRow(label: 'Ville', value: team['city'] as String?),
+              _ClubInfoRow(
+                label: 'Entraîneur',
+                value: team['coach'] as String?,
+              ),
+              if ((team['president'] as String?)?.trim().isNotEmpty ?? false)
+                _ClubInfoRow(
+                  label: 'Président',
+                  value: team['president'] as String?,
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        const SectionHeading(title: 'Filtres des statistiques'),
+        const SizedBox(height: 7),
+        Wrap(
+          spacing: 16,
+          runSpacing: 8,
+          children: [
+            DropdownButton<String>(
+              value: _selectedSeasonYear?.toString() ?? 'all',
+              underline: const SizedBox.shrink(),
+              dropdownColor: AppColors.raised,
+              items: [
+                const DropdownMenuItem<String>(
+                  value: 'all',
+                  child: Text('Toutes saisons'),
+                ),
+                for (final year in seasonYears)
+                  DropdownMenuItem<String>(
+                    value: year.toString(),
+                    child: Text('$year/${(year + 1).toString().substring(2)}'),
+                  ),
+              ],
+              onChanged: (year) {
+                setState(() {
+                  _selectedSeasonYear = year == null || year == 'all'
+                      ? null
+                      : int.parse(year);
+                });
+              },
+            ),
+            DropdownButton<String>(
+              value: _selectedCompetitionId ?? 'all',
+              underline: const SizedBox.shrink(),
+              dropdownColor: AppColors.raised,
+              items: [
+                const DropdownMenuItem<String>(
+                  value: 'all',
+                  child: Text('Toutes compétitions'),
+                ),
+                for (final entry in competitionOptions.entries)
+                  DropdownMenuItem<String>(
+                    value: entry.key,
+                    child: Text(entry.value),
+                  ),
+              ],
+              onChanged: (competitionId) {
+                setState(() {
+                  _selectedCompetitionId = competitionId == 'all'
+                      ? null
+                      : competitionId;
+                });
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
         const SectionHeading(title: 'Classement et saison'),
         const SizedBox(height: 9),
-        if (standings.isEmpty)
+        if (scopedStandings.isEmpty)
           const Panel(
             child: Text(
-              'Le classement apparaîtra après la prochaine synchronisation des compétitions.',
+              'Aucun classement pour cette saison/compétition. '
+              'Les informations disponibles seront calculées depuis les feuilles de match.',
               style: TextStyle(color: AppColors.muted),
             ),
           )
         else
-          for (final standing in standings)
+          for (final standing in scopedStandings)
             Padding(
               padding: const EdgeInsets.only(bottom: 9),
               child: _StandingCard(standing: standing),
@@ -353,25 +528,8 @@ class _TeamDetailsPageState extends State<TeamDetailsPage> {
           ),
         ),
         const SizedBox(height: 16),
-        const SectionHeading(title: 'Statistiques enregistrées'),
+        const SectionHeading(title: 'Statistiques avancées · saison choisie'),
         const SizedBox(height: 7),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: DropdownButton<String>(
-            value: _period,
-            underline: const SizedBox.shrink(),
-            dropdownColor: AppColors.raised,
-            items: const ['Saison', '6 mois', '30 jours', 'Tout']
-                .map((period) => DropdownMenuItem(
-                      value: period,
-                      child: Text(period),
-                    ))
-                .toList(),
-            onChanged: (period) {
-              if (period != null) setState(() => _period = period);
-            },
-          ),
-        ),
         const SizedBox(height: 9),
         Panel(
           child: Column(
@@ -389,7 +547,8 @@ class _TeamDetailsPageState extends State<TeamDetailsPage> {
               CompareStatRow(
                 label: 'xG moyen',
                 home: averageXg == null ? '—' : averageXg.toStringAsFixed(2),
-                away: '${periodStats.where((row) => row['xg'] is num).length} matchs',
+                away:
+                    '${periodStats.where((row) => row['xg'] is num).length} matchs',
               ),
               CompareStatRow(
                 label: 'Possession moyenne',
@@ -411,13 +570,15 @@ class _TeamDetailsPageState extends State<TeamDetailsPage> {
           ),
         ),
         const SizedBox(height: 16),
-        const SectionHeading(title: 'Joueurs · buts et passes décisives'),
+        const SectionHeading(title: 'Joueurs · saison/compétition choisie'),
         const SizedBox(height: 9),
-        if (topPlayers.isEmpty)
-          const Panel(
+        if (!playerStatsAvailable || topPlayers.isEmpty)
+          Panel(
             child: Text(
-              'Les statistiques individuelles apparaîtront pour les matchs dont la feuille de match a été synchronisée.',
-              style: TextStyle(color: AppColors.muted),
+              playerStatsAvailable
+                  ? 'Les statistiques individuelles apparaîtront pour les matchs dont la feuille de match a été synchronisée.'
+                  : 'Applique la migration 20261230100000_player_match_stats_team.sql pour relier les joueurs à leur équipe.',
+              style: const TextStyle(color: AppColors.muted),
             ),
           )
         else
@@ -435,20 +596,77 @@ class _TeamDetailsPageState extends State<TeamDetailsPage> {
                             style: const TextStyle(color: AppColors.white),
                           ),
                         ),
-                        Text(
-                          '${player['goals']} buts · ${player['assists']} passes · '
-                          '${player['minutes']} min · '
-                          'xG ${(player['xg'] as double).toStringAsFixed(2)} · '
-                          'xA ${(player['xa'] as double).toStringAsFixed(2)}',
-                          style: const TextStyle(
-                            color: AppColors.green,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 12,
+                        Flexible(
+                          child: Text(
+                            '${player['goals']} buts · ${player['assists']} passes · '
+                            '${player['minutes']} min · '
+                            'xG ${(player['xg'] as double).toStringAsFixed(2)} · '
+                            'xA ${(player['xa'] as double).toStringAsFixed(2)}',
+                            textAlign: TextAlign.right,
+                            style: const TextStyle(
+                              color: AppColors.green,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12,
+                            ),
                           ),
                         ),
                       ],
                     ),
                   ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 16),
+        SectionHeading(
+          title: 'Effectif observé · ${rosterTotals.length} joueurs',
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'Regroupé par poste à partir des joueurs présents dans les feuilles de match synchronisées.',
+          style: TextStyle(color: AppColors.muted, fontSize: 11),
+        ),
+        const SizedBox(height: 9),
+        if (!playerStatsAvailable || rosterTotals.isEmpty)
+          Panel(
+            child: Text(
+              playerStatsAvailable
+                  ? 'Aucun joueur synchronisé dans les feuilles de match.'
+                  : 'Effectif non disponible : applique la migration '
+                        '20261230100000_player_match_stats_team.sql, puis synchronise '
+                        'les feuilles de match.',
+              style: TextStyle(color: AppColors.muted, fontSize: 12),
+            ),
+          )
+        else
+          Panel(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final group in rosterByPosition.entries) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12, bottom: 4),
+                    child: Text(
+                      '${group.key} · ${group.value.length}',
+                      style: const TextStyle(
+                        color: AppColors.green,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                  if (group.value.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 6),
+                      child: Text(
+                        'Aucun joueur synchronisé dans ce poste.',
+                        style: TextStyle(color: AppColors.muted, fontSize: 10),
+                      ),
+                    )
+                  else
+                    for (final player in group.value)
+                      _RosterPlayerRow(player: player),
+                ],
               ],
             ),
           ),
@@ -546,7 +764,8 @@ class _StandingCard extends StatelessWidget {
     final awayGames = asMap(away['games']) ?? const {};
     final homeGoals = asMap(home['goals']) ?? const {};
     final awayGoals = asMap(away['goals']) ?? const {};
-    final goalDifference = (goalsFor is num ? goalsFor : 0) -
+    final goalDifference =
+        (goalsFor is num ? goalsFor : 0) -
         (goalsAgainst is num ? goalsAgainst : 0);
     return Panel(
       child: Column(
@@ -574,8 +793,10 @@ class _StandingCard extends StatelessWidget {
           ),
           if ((standing['group_name'] as String? ?? '').isNotEmpty) ...[
             const SizedBox(height: 3),
-            Text(standing['group_name'] as String,
-                style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+            Text(
+              standing['group_name'] as String,
+              style: const TextStyle(color: AppColors.muted, fontSize: 12),
+            ),
           ],
           const SizedBox(height: 10),
           Text(
@@ -610,4 +831,191 @@ double? _average(List<Map<String, dynamic>> rows, String key) {
   if (values.isEmpty) return null;
   return values.fold<double>(0, (sum, value) => sum + value.toDouble()) /
       values.length;
+}
+
+bool _isUnknownColumn(PostgrestException error) {
+  if (error.code == '42703' || error.code == 'PGRST204') return true;
+  try {
+    final response = jsonDecode(error.message);
+    if (response is Map<String, dynamic>) {
+      return response['code'] == '42703' || response['code'] == 'PGRST204';
+    }
+  } on FormatException {
+    return false;
+  }
+  return false;
+}
+
+Map<String, Map<String, dynamic>> _aggregatePlayerRows(
+  List<Map<String, dynamic>> rows,
+  String teamId,
+) {
+  final totals = <String, Map<String, dynamic>>{};
+  for (final row in rows) {
+    if (row['team_id'] != teamId) continue;
+    final playerId = row['player_id'] as String?;
+    final player = asMap(row['player']);
+    if (playerId == null || player == null) continue;
+    final total = totals.putIfAbsent(
+      playerId,
+      () => {
+        'name': player['full_name'] as String? ?? 'Joueur',
+        'position': player['position'] as String? ?? '',
+        'photo': player['photo_url'] as String?,
+        'goals': 0,
+        'assists': 0,
+        'minutes': 0,
+        'appearances': 0,
+        'xg': 0.0,
+        'xa': 0.0,
+      },
+    );
+    final minutes = (row['minutes_played'] as num?)?.toInt() ?? 0;
+    total['goals'] =
+        (total['goals'] as int) + ((row['goals'] as num?)?.toInt() ?? 0);
+    total['assists'] =
+        (total['assists'] as int) + ((row['assists'] as num?)?.toInt() ?? 0);
+    total['minutes'] = (total['minutes'] as int) + minutes;
+    if (minutes > 0) {
+      total['appearances'] = (total['appearances'] as int) + 1;
+    }
+    final rawStats = asMap(row['raw_stats']) ?? const {};
+    total['xg'] =
+        (total['xg'] as double) +
+        _firstStat(rawStats, const [
+          'expectedGoals',
+          'expected_goals',
+          'expected goals',
+          'xG',
+          'xg',
+        ]);
+    total['xa'] =
+        (total['xa'] as double) +
+        _firstStat(rawStats, const [
+          'expectedAssists',
+          'expected_assists',
+          'expected assists',
+          'xA',
+          'xa',
+        ]);
+  }
+  return totals;
+}
+
+double _firstStat(Map<String, dynamic> stats, List<String> keys) {
+  for (final key in keys) {
+    final value = stats[key];
+    if (value is num) return value.toDouble();
+    if (value is String) {
+      final parsed = double.tryParse(value);
+      if (parsed != null) return parsed;
+    }
+  }
+  return 0;
+}
+
+int? _seasonStartYear(DateTime? date) {
+  if (date == null) return null;
+  return date.month >= 7 ? date.year : date.year - 1;
+}
+
+String _positionGroup(String position) {
+  final normalized = position.trim().toLowerCase();
+  if (normalized.contains('goalkeeper') ||
+      normalized.contains('goal keeper') ||
+      normalized == 'keeper' ||
+      normalized == 'gk') {
+    return 'Gardiens';
+  }
+  if (normalized.contains('defend') ||
+      normalized.contains('back') ||
+      normalized == 'def' ||
+      normalized == 'df' ||
+      normalized == 'cb' ||
+      normalized == 'lb' ||
+      normalized == 'rb') {
+    return 'Défenseurs';
+  }
+  if (normalized.contains('midfield') ||
+      normalized == 'mid' ||
+      normalized == 'mf' ||
+      normalized == 'cm' ||
+      normalized == 'dm' ||
+      normalized == 'am') {
+    return 'Milieux';
+  }
+  if (normalized.contains('forward') ||
+      normalized.contains('striker') ||
+      normalized.contains('attack') ||
+      normalized == 'fw' ||
+      normalized == 'st' ||
+      normalized == 'cf') {
+    return 'Attaquants';
+  }
+  return 'Autres postes';
+}
+
+class _ClubInfoRow extends StatelessWidget {
+  const _ClubInfoRow({required this.label, required this.value});
+
+  final String label;
+  final String? value;
+
+  @override
+  Widget build(BuildContext context) {
+    final displayValue = value?.trim();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 105,
+            child: Text(
+              label,
+              style: const TextStyle(color: AppColors.muted, fontSize: 12),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              displayValue == null || displayValue.isEmpty
+                  ? 'Non renseigné par l’API'
+                  : displayValue,
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RosterPlayerRow extends StatelessWidget {
+  const _RosterPlayerRow({required this.player});
+
+  final Map<String, dynamic> player;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      leading: const CircleAvatar(
+        radius: 16,
+        backgroundColor: AppColors.raised,
+        child: Icon(Icons.person_outline_rounded, size: 17),
+      ),
+      title: Text(
+        player['name'] as String? ?? 'Joueur',
+        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+      ),
+      subtitle: Text(
+        '${player['appearances']} matchs · ${player['minutes']} min',
+        style: const TextStyle(color: AppColors.muted, fontSize: 10),
+      ),
+      trailing: Text(
+        '${player['goals']} buts · ${player['assists']} pd',
+        style: const TextStyle(color: AppColors.green, fontSize: 10),
+      ),
+    );
+  }
 }
