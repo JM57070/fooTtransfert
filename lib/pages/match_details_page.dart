@@ -30,6 +30,7 @@ class _MatchDetailsPageState extends State<MatchDetailsPage> {
   );
   final Map<String, Future<MatchForecast>> _predictionFutures = {};
   final Map<String, Future<_HeadToHeadSummary>> _headToHeadFutures = {};
+  final Map<String, Future<MatchSeasonPlayerLeaders>> _seasonPlayerFutures = {};
 
   Future<Map<String, dynamic>?> _loadMatch() async {
     final row = await widget.client
@@ -64,27 +65,45 @@ class _MatchDetailsPageState extends State<MatchDetailsPage> {
       return const _HeadToHeadSummary.empty();
     }
 
-    final matchRows = await widget.client
-        .from('matches')
-        .select('id')
-        .or(
-          'and(home_team_id.eq.$homeTeamId,away_team_id.eq.$awayTeamId),'
-          'and(home_team_id.eq.$awayTeamId,away_team_id.eq.$homeTeamId)',
-        )
-        .eq('status', 'finished')
-        .lt('kickoff_at', kickoff.toUtc().toIso8601String())
-        .order('kickoff_at', ascending: false)
-        .limit(20);
+    final matchRows = <dynamic>[];
+    var matchOffset = 0;
+    while (true) {
+      final page = await widget.client
+          .from('matches')
+          .select('id')
+          .or(
+            'and(home_team_id.eq.$homeTeamId,away_team_id.eq.$awayTeamId),'
+            'and(home_team_id.eq.$awayTeamId,away_team_id.eq.$homeTeamId)',
+          )
+          .eq('status', 'finished')
+          .lt('kickoff_at', kickoff.toUtc().toIso8601String())
+          .order('kickoff_at', ascending: false)
+          .range(matchOffset, matchOffset + 249);
+      matchRows.addAll(page);
+      if (page.length < 250) break;
+      matchOffset += 250;
+    }
     final matchIds = matchRows
         .map((row) => row['id'])
         .whereType<String>()
         .toList();
     if (matchIds.isEmpty) return const _HeadToHeadSummary.empty();
 
-    final statRows = await widget.client
-        .from('player_match_stats')
-        .select('player_id,goals,assists,player:players(full_name)')
-        .inFilter('match_id', matchIds);
+    final statRows = <dynamic>[];
+    for (var start = 0; start < matchIds.length; start += 100) {
+      final batch = matchIds.skip(start).take(100).toList();
+      var statsOffset = 0;
+      while (true) {
+        final page = await widget.client
+            .from('player_match_stats')
+            .select('player_id,goals,assists,player:players(full_name)')
+            .inFilter('match_id', batch)
+            .range(statsOffset, statsOffset + 499);
+        statRows.addAll(page);
+        if (page.length < 500) break;
+        statsOffset += 500;
+      }
+    }
     final players = <String, _HeadToHeadPlayer>{};
     for (final statValue in statRows) {
       final stat = Map<String, dynamic>.from(statValue);
@@ -116,6 +135,13 @@ class _MatchDetailsPageState extends State<MatchDetailsPage> {
     return _headToHeadFutures.putIfAbsent(
       match.id!,
       () => _loadHeadToHead(match),
+    );
+  }
+
+  Future<MatchSeasonPlayerLeaders> _cachedSeasonPlayers(Match match) {
+    return _seasonPlayerFutures.putIfAbsent(
+      match.id!,
+      () => _predictionService.loadCurrentSeasonPlayerLeaders(match),
     );
   }
 
@@ -305,7 +331,7 @@ class _MatchDetailsPageState extends State<MatchDetailsPage> {
           ),
         const SizedBox(height: 18),
         const SectionHeading(
-          title: 'Meilleurs buteurs / passeurs · confrontations directes (H2H)',
+          title: 'Meilleurs buteurs / passeurs · H2H toutes saisons',
         ),
         const SizedBox(height: 9),
         FutureBuilder<_HeadToHeadSummary>(
@@ -348,7 +374,8 @@ class _MatchDetailsPageState extends State<MatchDetailsPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Sur ${summary.matchCount} confrontations synchronisées',
+                    'Sur les ${summary.matchCount} dernières confrontations terminées, '
+                    'toutes saisons confondues',
                     style: const TextStyle(
                       color: AppColors.muted,
                       fontSize: 10,
@@ -374,6 +401,48 @@ class _MatchDetailsPageState extends State<MatchDetailsPage> {
                   ],
                 ],
               ),
+            );
+          },
+        ),
+        const SizedBox(height: 18),
+        SectionHeading(
+          title:
+              'Buteurs / passeurs · saison ${match.competitionSeason ?? 'en cours'}',
+        ),
+        const SizedBox(height: 9),
+        FutureBuilder<MatchSeasonPlayerLeaders>(
+          future: _cachedSeasonPlayers(match),
+          builder: (context, seasonSnapshot) {
+            if (seasonSnapshot.connectionState == ConnectionState.waiting) {
+              return const Center(
+                child: CircularProgressIndicator(color: AppColors.green),
+              );
+            }
+            if (seasonSnapshot.hasError) {
+              return Panel(
+                child: Text(
+                  'Impossible de charger les statistiques de saison : ${seasonSnapshot.error}',
+                  style: const TextStyle(color: AppColors.muted, fontSize: 12),
+                ),
+              );
+            }
+            final leaders = seasonSnapshot.data!;
+            return Column(
+              children: [
+                _TeamSeasonLeadersPanel(
+                  teamName: match.home,
+                  season: leaders.season,
+                  competition: match.league,
+                  leaders: leaders.home,
+                ),
+                const SizedBox(height: 8),
+                _TeamSeasonLeadersPanel(
+                  teamName: match.away,
+                  season: leaders.season,
+                  competition: match.league,
+                  leaders: leaders.away,
+                ),
+              ],
             );
           },
         ),
@@ -584,24 +653,28 @@ class _MatchForecastPanel extends StatelessWidget {
                     forecast.awayExpectedShots,
                     forecast.awayShotsAreDerived,
                   ),
-                  alignEnd: true,
                 ),
               ),
             ],
           ),
           const SizedBox(height: 8),
-          Text(
-            'Total estimé : ${forecast.expectedTotalGoals.toStringAsFixed(2)} buts',
-            style: const TextStyle(
-              color: AppColors.green,
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
+          Center(
+            child: Text(
+              'Total estimé : ${forecast.expectedTotalGoals.toStringAsFixed(2)} buts',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppColors.green,
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+              ),
             ),
           ),
           const Divider(height: 22),
-          const Text(
-            '1X2',
-            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+          const Center(
+            child: Text(
+              '1X2',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+            ),
           ),
           const SizedBox(height: 8),
           Row(
@@ -616,61 +689,262 @@ class _MatchForecastPanel extends StatelessWidget {
                 child: _ForecastValue(
                   label: 'N · Nul',
                   value: _percent(forecast.drawProbability),
-                  alignEnd: true,
                 ),
               ),
               Expanded(
                 child: _ForecastValue(
                   label: '2 · ${forecast.awayName}',
                   value: _percent(forecast.awayWinProbability),
-                  alignEnd: true,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Center(
+            child: Text(
+              'Double chance',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11),
+            ),
+          ),
+          const SizedBox(height: 5),
+          Row(
+            children: [
+              Expanded(
+                child: _ForecastValue(
+                  label: '1X',
+                  value: _percent(forecast.homeDoubleChanceProbability),
+                ),
+              ),
+              Expanded(
+                child: _ForecastValue(
+                  label: 'X2',
+                  value: _percent(forecast.drawAwayDoubleChanceProbability),
+                ),
+              ),
+              Expanded(
+                child: _ForecastValue(
+                  label: '12',
+                  value: _percent(forecast.homeAwayDoubleChanceProbability),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 12),
+          const Center(
+            child: Text(
+              'Les deux équipes marquent (BTTS)',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+            ),
+          ),
+          const SizedBox(height: 6),
           Row(
             children: [
               Expanded(
                 child: _ForecastValue(
-                  label: 'BTTS · Oui',
+                  label: 'Oui',
                   value: _percent(forecast.bothTeamsToScoreProbability),
                 ),
               ),
               Expanded(
                 child: _ForecastValue(
-                  label: 'BTTS · Non',
+                  label: 'Non',
                   value: _percent(forecast.noBothTeamsToScoreProbability),
-                  alignEnd: true,
                 ),
               ),
             ],
           ),
           const SizedBox(height: 8),
+          const Center(
+            child: Text(
+              'Total de buts',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11),
+            ),
+          ),
+          const SizedBox(height: 5),
+          for (final (label, over, under) in <(String, double, double)>[
+            (
+              '0,5',
+              forecast.overHalfProbability,
+              forecast.underHalfProbability,
+            ),
+            (
+              '1,5',
+              forecast.overOneAndHalfProbability,
+              forecast.underOneAndHalfProbability,
+            ),
+            (
+              '2,5',
+              forecast.overTwoAndHalfProbability,
+              forecast.underTwoAndHalfProbability,
+            ),
+            (
+              '3,5',
+              forecast.overThreeAndHalfProbability,
+              forecast.underThreeAndHalfProbability,
+            ),
+          ])
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _ForecastValue(
+                      label: 'Plus de $label',
+                      value: _percent(over),
+                    ),
+                  ),
+                  Expanded(
+                    child: _ForecastValue(
+                      label: 'Moins de $label',
+                      value: _percent(under),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 10),
+          const Center(
+            child: Text(
+              'Mi-temps · 1X2',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11),
+            ),
+          ),
+          const SizedBox(height: 5),
           Row(
             children: [
               Expanded(
                 child: _ForecastValue(
-                  label: 'Plus de 2,5',
-                  value: _percent(forecast.overTwoAndHalfProbability),
+                  label: '1',
+                  value: _percent(forecast.firstHalfHomeWinProbability),
                 ),
               ),
               Expanded(
                 child: _ForecastValue(
-                  label: 'Moins de 2,5',
-                  value: _percent(forecast.underTwoAndHalfProbability),
-                  alignEnd: true,
+                  label: 'N',
+                  value: _percent(forecast.firstHalfDrawProbability),
+                ),
+              ),
+              Expanded(
+                child: _ForecastValue(
+                  label: '2',
+                  value: _percent(forecast.firstHalfAwayWinProbability),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          Padding(
+            padding: const EdgeInsets.only(top: 5),
+            child: Text(
+              'Part estimée de buts en 1re mi-temps : 44%.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppColors.muted, fontSize: 9),
+            ),
+          ),
+          const SizedBox(height: 10),
+          const Center(
+            child: Text(
+              'Mi-temps / résultat final · top 3',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11),
+            ),
+          ),
+          const SizedBox(height: 5),
+          Center(
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final outcome in forecast.halfTimeFullTimeProbabilities
+                    .take(3))
+                  Chip(
+                    label: Text(
+                      '${outcome.selection} · ${_percent(outcome.probability)}',
+                    ),
+                    visualDensity: VisualDensity.compact,
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          const Center(
+            child: Text(
+              'Handicaps',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11),
+            ),
+          ),
+          const SizedBox(height: 5),
+          Row(
+            children: [
+              Expanded(
+                child: _ForecastValue(
+                  label: 'Domicile -1 européen',
+                  value: _percent(forecast.homeMinusOneProbability),
+                ),
+              ),
+              Expanded(
+                child: _ForecastValue(
+                  label: 'Extérieur +1,5 asiatique',
+                  value: _percent(forecast.awayPlusOneAndHalfProbability),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          const Center(
+            child: Text(
+              'Corners et cartons',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11),
+            ),
+          ),
+          const SizedBox(height: 5),
+          Row(
+            children: [
+              Expanded(
+                child: _ForecastValue(
+                  label: 'Corners · total estimé',
+                  value: forecast.expectedCorners?.toStringAsFixed(1) ?? '—',
+                  detail: forecast.overNineAndHalfCornersProbability == null
+                      ? 'historique manquant'
+                      : 'Plus de 9,5 · ${_percent(forecast.overNineAndHalfCornersProbability!)}',
+                ),
+              ),
+              Expanded(
+                child: _ForecastValue(
+                  label: 'Cartons · total estimé',
+                  value: forecast.expectedCards?.toStringAsFixed(1) ?? '—',
+                  detail: forecast.expectedCards == null
+                      ? 'historique manquant'
+                      : 'jaunes + rouges',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          const Center(
+            child: Text(
+              'Valeurs (EV)',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11),
+            ),
+          ),
+          const SizedBox(height: 4),
           const Text(
-            '7 scores exacts les plus probables',
-            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+            'Non calculées : aucune cote bookmaker synchronisée. '
+            'La formule EV = (probabilité modèle × cote) − 1 nécessite une cote réelle.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppColors.muted, fontSize: 9),
+          ),
+          const SizedBox(height: 16),
+          const Center(
+            child: Text(
+              '7 scores exacts les plus probables',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+            ),
           ),
           const SizedBox(height: 8),
           Wrap(
+            alignment: WrapAlignment.center,
+            runAlignment: WrapAlignment.center,
             spacing: 7,
             runSpacing: 7,
             children: [
@@ -698,7 +972,8 @@ class _MatchForecastPanel extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           const Text(
-            'Indices joueurs',
+            'Probabilités joueurs',
+            textAlign: TextAlign.center,
             style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
           ),
           const SizedBox(height: 5),
@@ -707,7 +982,8 @@ class _MatchForecastPanel extends StatelessWidget {
               forecast.mostDecisive == null)
             Text(
               forecast.playerDataError == null
-                  ? 'Indices indisponibles : aucun box-score récent exploitable.'
+                  ? 'Indices indisponibles : aucun box-score joueur lié à ces équipes. '
+                        'Déploie highlightly-sync, puis lance son mode player_stats_backfill.'
                   : 'Indices indisponibles : ${forecast.playerDataError}',
               style: TextStyle(color: AppColors.muted, fontSize: 11),
             )
@@ -715,7 +991,8 @@ class _MatchForecastPanel extends StatelessWidget {
             if (forecast.topScorers.isNotEmpty) ...[
               const SizedBox(height: 7),
               const Text(
-                '3 buteurs potentiels',
+                'Buteurs possibles · probabilité de marquer au moins 1 but',
+                textAlign: TextAlign.center,
                 style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11),
               ),
               for (final entry in forecast.topScorers.asMap().entries)
@@ -725,12 +1002,14 @@ class _MatchForecastPanel extends StatelessWidget {
                   probability: entry.value.scoringProbability,
                   estimatedMinute: entry.value.estimatedGoalMinute,
                   minuteIsObserved: entry.value.goalMinuteIsObserved,
+                  isScorer: true,
                 ),
             ],
             if (forecast.topAssisters.isNotEmpty) ...[
               const SizedBox(height: 7),
               const Text(
-                '3 passeurs potentiels',
+                '3 passeurs potentiels · au moins 1 passe décisive',
+                textAlign: TextAlign.center,
                 style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11),
               ),
               for (final entry in forecast.topAssisters.asMap().entries)
@@ -740,6 +1019,7 @@ class _MatchForecastPanel extends StatelessWidget {
                   probability: entry.value.assistProbability,
                   estimatedMinute: entry.value.estimatedAssistMinute,
                   minuteIsObserved: entry.value.assistMinuteIsObserved,
+                  isScorer: false,
                 ),
             ],
             _PlayerForecastRow(
@@ -756,7 +1036,15 @@ class _MatchForecastPanel extends StatelessWidget {
             '${forecast.dataNote} Les tirs sans relevé historique sont '
             'approximés à 10 par but attendu. Les minutes moyennes sont '
             'estimées à partir des taux observés et du temps de jeu, pas '
-            'd’événements horodatés. Modèle indicatif, compositions non confirmées.',
+            'd’événements horodatés. Probabilité buteur : loi de Poisson '
+            'P(≥1) = 1 − e⁻λ, xG/90 pondéré avec buts/90, minutes observées, '
+            'contexte équipe et H2H faiblement pondéré lorsqu’ils existent. '
+            'Sans xG, les buts/90 sont lissés vers la moyenne du poste (prior '
+            'équivalent à 3 matchs) et les tirs cadrés sont utilisés si fournis. '
+            'Les λ joueurs sont réduits si leur somme dépasse 95% de λ équipe; '
+            'les données limitées ne sont pas artificiellement gonflées. '
+            'Modèle indicatif, compositions non confirmées.',
+            textAlign: TextAlign.center,
             style: const TextStyle(
               color: AppColors.muted,
               fontSize: 10,
@@ -777,29 +1065,22 @@ class _MatchForecastPanel extends StatelessWidget {
 }
 
 class _ForecastValue extends StatelessWidget {
-  const _ForecastValue({
-    required this.label,
-    required this.value,
-    this.detail,
-    this.alignEnd = false,
-  });
+  const _ForecastValue({required this.label, required this.value, this.detail});
 
   final String label;
   final String value;
   final String? detail;
-  final bool alignEnd;
 
   @override
   Widget build(BuildContext context) {
     return Column(
-      crossAxisAlignment: alignEnd
-          ? CrossAxisAlignment.end
-          : CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Text(
           value,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
           style: const TextStyle(
             color: AppColors.green,
             fontSize: 16,
@@ -811,12 +1092,14 @@ class _ForecastValue extends StatelessWidget {
           label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
           style: const TextStyle(color: AppColors.muted, fontSize: 10),
         ),
         if (detail != null) ...[
           const SizedBox(height: 2),
           Text(
             detail!,
+            textAlign: TextAlign.center,
             style: const TextStyle(color: AppColors.muted, fontSize: 9),
           ),
         ],
@@ -832,6 +1115,7 @@ class _PlayerProbabilityRow extends StatelessWidget {
     required this.probability,
     required this.estimatedMinute,
     required this.minuteIsObserved,
+    required this.isScorer,
   });
 
   final int rank;
@@ -839,6 +1123,7 @@ class _PlayerProbabilityRow extends StatelessWidget {
   final double probability;
   final int estimatedMinute;
   final bool minuteIsObserved;
+  final bool isScorer;
 
   @override
   Widget build(BuildContext context) {
@@ -849,24 +1134,43 @@ class _PlayerProbabilityRow extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              '$rank. ${player.name} · ${player.team}',
-              maxLines: 1,
+              '$rank. ${player.name} · ${player.team}\n'
+              'λ ${(isScorer ? player.expectedGoals : player.expectedAssists).toStringAsFixed(2)} · '
+              '${player.appearances} matchs · '
+              '${isScorer ? player.xgSamples : player.xaSamples} relevés '
+              '${isScorer ? 'xG' : 'xA'}'
+              '${player.appearances < 3 ? ' · petit échantillon' : ''}',
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 10),
+              style: const TextStyle(fontSize: 9, height: 1.3),
             ),
           ),
           const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              '${_MatchForecastPanel._percent(probability)} · '
-              '~$minute min · '
-              '${minuteIsObserved ? 'moy. historique' : 'estimée'}',
-              textAlign: TextAlign.right,
-              style: const TextStyle(
-                color: AppColors.green,
-                fontSize: 9,
-                fontWeight: FontWeight.w700,
-              ),
+          SizedBox(
+            width: 128,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  '${_MatchForecastPanel._percent(probability)} · '
+                  'P(≥1 ${isScorer ? 'but' : 'passe décisive'})',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    color: AppColors.green,
+                    fontSize: 9,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  '~$minute min · ${minuteIsObserved ? 'moy. observée' : 'estimée'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(color: AppColors.muted, fontSize: 9),
+                ),
+              ],
             ),
           ),
         ],
@@ -988,6 +1292,97 @@ class _HeadToHeadPlayerRow extends StatelessWidget {
             style: const TextStyle(
               color: AppColors.green,
               fontSize: 11,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TeamSeasonLeadersPanel extends StatelessWidget {
+  const _TeamSeasonLeadersPanel({
+    required this.teamName,
+    required this.season,
+    required this.competition,
+    required this.leaders,
+  });
+
+  final String teamName;
+  final String season;
+  final String competition;
+  final TeamSeasonPlayerLeaders leaders;
+
+  @override
+  Widget build(BuildContext context) {
+    return Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            teamName,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontWeight: FontWeight.w800),
+          ),
+          Text(
+            'Saison $season · $competition · ${leaders.matchCount} matchs avec feuilles',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: AppColors.muted, fontSize: 10),
+          ),
+          if (leaders.scorers.isEmpty && leaders.assisters.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text(
+                'Aucune statistique joueur disponible sur cette période.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppColors.muted, fontSize: 11),
+              ),
+            )
+          else ...[
+            if (leaders.scorers.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              const Text('Buteurs', textAlign: TextAlign.center),
+              for (final player in leaders.scorers)
+                _SeasonPlayerLeaderRow(player: player, isScorer: true),
+            ],
+            if (leaders.assisters.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              const Text('Passeurs', textAlign: TextAlign.center),
+              for (final player in leaders.assisters)
+                _SeasonPlayerLeaderRow(player: player, isScorer: false),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SeasonPlayerLeaderRow extends StatelessWidget {
+  const _SeasonPlayerLeaderRow({required this.player, required this.isScorer});
+
+  final SeasonPlayerLeader player;
+  final bool isScorer;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              player.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          Text(
+            '${isScorer ? player.goals : player.assists} · ${player.appearances} matchs',
+            style: const TextStyle(
+              color: AppColors.green,
+              fontSize: 10,
               fontWeight: FontWeight.w800,
             ),
           ),

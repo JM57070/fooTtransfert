@@ -298,13 +298,28 @@ class _TeamDetailsPageState extends State<TeamDetailsPage> {
       playerRows.where(rowInScope).toList(),
       widget.teamId,
     );
-    final topPlayers = playerTotals.values.toList()
-      ..sort((a, b) {
-        final goalsOrder = (b['goals'] as int).compareTo(a['goals'] as int);
-        return goalsOrder != 0
-            ? goalsOrder
-            : (b['assists'] as int).compareTo(a['assists'] as int);
-      });
+    final topScorers =
+        playerTotals.values
+            .where((player) => (player['goals'] as int) > 0)
+            .toList()
+          ..sort((a, b) {
+            final goalOrder = (b['goals'] as int).compareTo(a['goals'] as int);
+            return goalOrder != 0
+                ? goalOrder
+                : (b['assists'] as int).compareTo(a['assists'] as int);
+          });
+    final topAssisters =
+        playerTotals.values
+            .where((player) => (player['assists'] as int) > 0)
+            .toList()
+          ..sort((a, b) {
+            final assistOrder = (b['assists'] as int).compareTo(
+              a['assists'] as int,
+            );
+            return assistOrder != 0
+                ? assistOrder
+                : (b['goals'] as int).compareTo(a['goals'] as int);
+          });
     final rosterByPosition = <String, List<Map<String, dynamic>>>{
       'Gardiens': [],
       'Défenseurs': [],
@@ -359,6 +374,12 @@ class _TeamDetailsPageState extends State<TeamDetailsPage> {
             .toList()
           ..sort((a, b) => a.kickoffAt!.compareTo(b.kickoffAt!));
     final teamName = team['name'] as String? ?? 'Équipe';
+    final clubFields = <String, String?>{
+      'Stade': _optionalClubText(team['stadium']),
+      'Ville': _optionalClubText(team['city']),
+      'Entraîneur': _optionalClubText(team['coach']),
+      'Président': _optionalClubText(team['president']),
+    };
 
     return PageScaffold(
       children: [
@@ -380,25 +401,36 @@ class _TeamDetailsPageState extends State<TeamDetailsPage> {
           ],
         ),
         const SizedBox(height: 20),
-        const SectionHeading(title: 'Informations du club'),
-        const SizedBox(height: 9),
-        Panel(
-          child: Column(
-            children: [
-              _ClubInfoRow(label: 'Stade', value: team['stadium'] as String?),
-              _ClubInfoRow(label: 'Ville', value: team['city'] as String?),
-              _ClubInfoRow(
-                label: 'Entraîneur',
-                value: team['coach'] as String?,
-              ),
-              if ((team['president'] as String?)?.trim().isNotEmpty ?? false)
-                _ClubInfoRow(
-                  label: 'Président',
-                  value: team['president'] as String?,
-                ),
-            ],
+        if (clubFields.values.any((value) => value != null)) ...[
+          const SectionHeading(title: 'Informations du club'),
+          const SizedBox(height: 9),
+          Panel(
+            child: Column(
+              children: [
+                for (final entry in clubFields.entries)
+                  if (entry.value != null)
+                    _ClubInfoRow(label: entry.key, value: entry.value!),
+              ],
+            ),
           ),
-        ),
+        ],
+        const SizedBox(height: 18),
+        const SectionHeading(title: 'Classement et saison'),
+        const SizedBox(height: 9),
+        if (scopedStandings.isEmpty)
+          const Panel(
+            child: Text(
+              'Aucun classement pour cette saison/compétition. '
+              'Les informations disponibles seront calculées depuis les feuilles de match.',
+              style: TextStyle(color: AppColors.muted),
+            ),
+          )
+        else
+          for (final standing in scopedStandings)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 9),
+              child: _StandingCard(standing: standing),
+            ),
         const SizedBox(height: 18),
         const SectionHeading(title: 'Filtres des statistiques'),
         const SizedBox(height: 7),
@@ -454,23 +486,6 @@ class _TeamDetailsPageState extends State<TeamDetailsPage> {
             ),
           ],
         ),
-        const SizedBox(height: 10),
-        const SectionHeading(title: 'Classement et saison'),
-        const SizedBox(height: 9),
-        if (scopedStandings.isEmpty)
-          const Panel(
-            child: Text(
-              'Aucun classement pour cette saison/compétition. '
-              'Les informations disponibles seront calculées depuis les feuilles de match.',
-              style: TextStyle(color: AppColors.muted),
-            ),
-          )
-        else
-          for (final standing in scopedStandings)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 9),
-              child: _StandingCard(standing: standing),
-            ),
         const SizedBox(height: 8),
         Wrap(
           spacing: 10,
@@ -570,53 +585,6 @@ class _TeamDetailsPageState extends State<TeamDetailsPage> {
           ),
         ),
         const SizedBox(height: 16),
-        const SectionHeading(title: 'Joueurs · saison/compétition choisie'),
-        const SizedBox(height: 9),
-        if (!playerStatsAvailable || topPlayers.isEmpty)
-          Panel(
-            child: Text(
-              playerStatsAvailable
-                  ? 'Les statistiques individuelles apparaîtront pour les matchs dont la feuille de match a été synchronisée.'
-                  : 'Applique la migration 20261230100000_player_match_stats_team.sql pour relier les joueurs à leur équipe.',
-              style: const TextStyle(color: AppColors.muted),
-            ),
-          )
-        else
-          Panel(
-            child: Column(
-              children: [
-                for (final player in topPlayers.take(5))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 5),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            player['name'] as String,
-                            style: const TextStyle(color: AppColors.white),
-                          ),
-                        ),
-                        Flexible(
-                          child: Text(
-                            '${player['goals']} buts · ${player['assists']} passes · '
-                            '${player['minutes']} min · '
-                            'xG ${(player['xg'] as double).toStringAsFixed(2)} · '
-                            'xA ${(player['xa'] as double).toStringAsFixed(2)}',
-                            textAlign: TextAlign.right,
-                            style: const TextStyle(
-                              color: AppColors.green,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        const SizedBox(height: 16),
         SectionHeading(
           title: 'Effectif observé · ${rosterTotals.length} joueurs',
         ),
@@ -630,7 +598,10 @@ class _TeamDetailsPageState extends State<TeamDetailsPage> {
           Panel(
             child: Text(
               playerStatsAvailable
-                  ? 'Aucun joueur synchronisé dans les feuilles de match.'
+                  ? 'Aucune statistique joueur n’a encore été reçue pour cette équipe. '
+                        'Déploie highlightly-sync, puis lance son mode '
+                        'player_stats_backfill. L’effectif affiché dépend des joueurs '
+                        'présents dans les feuilles retournées par l’API.'
                   : 'Effectif non disponible : applique la migration '
                         '20261230100000_player_match_stats_team.sql, puis synchronise '
                         'les feuilles de match.',
@@ -670,6 +641,33 @@ class _TeamDetailsPageState extends State<TeamDetailsPage> {
               ],
             ),
           ),
+        const SizedBox(height: 16),
+        const SectionHeading(
+          title:
+              'Meilleurs buteurs / passeurs · saison et compétition choisies',
+        ),
+        const SizedBox(height: 9),
+        if (!playerStatsAvailable)
+          const Panel(
+            child: Text(
+              'Statistiques joueur indisponibles : vérifie la migration '
+              'player_match_stats.team_id et le backfill des feuilles de match.',
+              style: TextStyle(color: AppColors.muted, fontSize: 12),
+            ),
+          )
+        else ...[
+          _TeamPlayerLeaderPanel(
+            title: '3 meilleurs buteurs',
+            metric: 'buts',
+            players: topScorers.take(3).toList(),
+          ),
+          const SizedBox(height: 8),
+          _TeamPlayerLeaderPanel(
+            title: '3 meilleurs passeurs',
+            metric: 'passes décisives',
+            players: topAssisters.take(3).toList(),
+          ),
+        ],
         const SizedBox(height: 16),
         const SectionHeading(title: 'Forme récente'),
         const SizedBox(height: 9),
@@ -856,11 +854,15 @@ Map<String, Map<String, dynamic>> _aggregatePlayerRows(
     final playerId = row['player_id'] as String?;
     final player = asMap(row['player']);
     if (playerId == null || player == null) continue;
+    final playerPosition = player['position'] as String?;
+    final rawPosition = (asMap(row['raw_stats'])?['position'] as String?);
     final total = totals.putIfAbsent(
       playerId,
       () => {
         'name': player['full_name'] as String? ?? 'Joueur',
-        'position': player['position'] as String? ?? '',
+        'position': playerPosition != null && playerPosition.trim().isNotEmpty
+            ? playerPosition
+            : rawPosition ?? '',
         'photo': player['photo_url'] as String?,
         'goals': 0,
         'assists': 0,
@@ -924,13 +926,16 @@ String _positionGroup(String position) {
   if (normalized.contains('goalkeeper') ||
       normalized.contains('goal keeper') ||
       normalized == 'keeper' ||
-      normalized == 'gk') {
+      normalized == 'gk' ||
+      normalized == 'g' ||
+      normalized == 'goalie') {
     return 'Gardiens';
   }
   if (normalized.contains('defend') ||
       normalized.contains('back') ||
       normalized == 'def' ||
       normalized == 'df' ||
+      normalized == 'd' ||
       normalized == 'cb' ||
       normalized == 'lb' ||
       normalized == 'rb') {
@@ -939,6 +944,7 @@ String _positionGroup(String position) {
   if (normalized.contains('midfield') ||
       normalized == 'mid' ||
       normalized == 'mf' ||
+      normalized == 'm' ||
       normalized == 'cm' ||
       normalized == 'dm' ||
       normalized == 'am') {
@@ -948,6 +954,8 @@ String _positionGroup(String position) {
       normalized.contains('striker') ||
       normalized.contains('attack') ||
       normalized == 'fw' ||
+      normalized == 'f' ||
+      normalized == 'a' ||
       normalized == 'st' ||
       normalized == 'cf') {
     return 'Attaquants';
@@ -955,15 +963,30 @@ String _positionGroup(String position) {
   return 'Autres postes';
 }
 
+String? _optionalClubText(dynamic value) {
+  if (value is! String) return null;
+  final text = value.trim();
+  if (text.isEmpty ||
+      const {
+        'null',
+        'n/a',
+        'na',
+        'unknown',
+        'not available',
+      }.contains(text.toLowerCase())) {
+    return null;
+  }
+  return text;
+}
+
 class _ClubInfoRow extends StatelessWidget {
   const _ClubInfoRow({required this.label, required this.value});
 
   final String label;
-  final String? value;
+  final String value;
 
   @override
   Widget build(BuildContext context) {
-    final displayValue = value?.trim();
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 7),
       child: Row(
@@ -977,9 +1000,7 @@ class _ClubInfoRow extends StatelessWidget {
           ),
           Expanded(
             child: Text(
-              displayValue == null || displayValue.isEmpty
-                  ? 'Non renseigné par l’API'
-                  : displayValue,
+              value,
               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
             ),
           ),
@@ -1015,6 +1036,69 @@ class _RosterPlayerRow extends StatelessWidget {
       trailing: Text(
         '${player['goals']} buts · ${player['assists']} pd',
         style: const TextStyle(color: AppColors.green, fontSize: 10),
+      ),
+    );
+  }
+}
+
+class _TeamPlayerLeaderPanel extends StatelessWidget {
+  const _TeamPlayerLeaderPanel({
+    required this.title,
+    required this.metric,
+    required this.players,
+  });
+
+  final String title;
+  final String metric;
+  final List<Map<String, dynamic>> players;
+
+  @override
+  Widget build(BuildContext context) {
+    return Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontWeight: FontWeight.w800),
+          ),
+          if (players.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(top: 7),
+              child: Text(
+                'Aucune donnée synchronisée pour cette catégorie.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppColors.muted, fontSize: 11),
+              ),
+            )
+          else
+            for (var index = 0; index < players.length; index++)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${index + 1}. ${players[index]['name']}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                    Text(
+                      '${players[index][metric == 'buts' ? 'goals' : 'assists']} '
+                      '$metric · ${players[index]['appearances']} matchs',
+                      style: const TextStyle(
+                        color: AppColors.green,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+        ],
       ),
     );
   }
