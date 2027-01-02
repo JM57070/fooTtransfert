@@ -1,11 +1,11 @@
--- Initial schema for a new FooTransfert Supabase project.
--- Do not apply this baseline on top of the original SQL script; reconcile any
--- existing tables first, then use a dedicated upgrade migration.
+-- Schéma initial d'un nouveau projet Supabase FooTransfert.
+-- Ne pas appliquer cette base par-dessus le script SQL d'origine ; rapprocher
+-- d'abord les tables existantes, puis utiliser une migration de mise à niveau dédiée.
 
 create extension if not exists "pgcrypto";
 
--- User profiles are created by the auth.users trigger below. Clients may edit
--- display_name only; premium fields are controlled by trusted backend code.
+-- Les profils utilisateurs sont créés par le déclencheur auth.users ci-dessous.
+-- Les clients ne peuvent modifier que display_name ; le backend contrôle les champs premium.
 create table public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   display_name text
@@ -218,8 +218,8 @@ create table public.favorite_matches (
   primary key (user_id, match_id)
 );
 
--- Experts are trusted editorial accounts linked to an Auth profile. Expert
--- records and picks are written by the backend, never directly by app clients.
+-- Les experts sont des comptes éditoriaux de confiance liés à un profil Auth.
+-- Le backend écrit les experts et leurs pronostics, jamais les clients de l'application.
 create table public.experts (
   id uuid primary key default gen_random_uuid(),
   profile_id uuid not null unique references public.profiles(id) on delete restrict,
@@ -282,7 +282,7 @@ create index idx_expert_picks_match
 create index idx_expert_picks_expert
   on public.expert_picks(expert_id, published_at desc);
 
--- A team can only have match statistics when it is one of that match's sides.
+-- Une équipe ne peut avoir de statistiques de match que si elle en est l'un des participants.
 create function public.validate_team_match_stats_side()
 returns trigger
 language plpgsql
@@ -309,7 +309,7 @@ for each row execute function public.validate_team_match_stats_side();
 revoke all on function public.validate_team_match_stats_side()
   from public, anon, authenticated;
 
--- Keep profile creation in sync with Supabase Auth, including existing users.
+-- Synchroniser la création des profils avec Supabase Auth, y compris pour les utilisateurs existants.
 create function public.handle_new_user()
 returns trigger
 language plpgsql
@@ -340,8 +340,8 @@ select
 from auth.users u
 on conflict (id) do nothing;
 
--- A zero-argument, self-only helper lets anonymous policy checks avoid
--- granting clients direct access to private profile rows.
+-- Cette fonction sans argument, limitée à l'utilisateur courant, permet aux politiques
+-- de vérifier l'accès sans donner aux clients un accès direct aux profils privés.
 create function public.current_user_is_premium()
 returns boolean
 language sql
@@ -363,8 +363,8 @@ revoke all on function public.current_user_is_premium()
 grant execute on function public.current_user_is_premium()
   to anon, authenticated, service_role;
 
--- RLS is enabled everywhere. Browser/mobile clients receive read access to
--- published sports data only; all privileged writes go through the backend.
+-- La sécurité au niveau des lignes (RLS) est activée partout. Les clients Web et mobiles
+-- peuvent lire les données sportives publiées ; toutes les écritures privilégiées passent par le backend.
 alter table public.profiles enable row level security;
 alter table public.competitions enable row level security;
 alter table public.teams enable row level security;
@@ -382,8 +382,8 @@ alter table public.favorite_matches enable row level security;
 alter table public.experts enable row level security;
 alter table public.expert_picks enable row level security;
 
--- Remove any inherited broad client grants before granting the exact access
--- the application needs.
+-- Révoquer les autorisations générales héritées avant d'accorder précisément
+-- les accès nécessaires à l'application.
 revoke all privileges on table
   public.profiles,
   public.competitions,
@@ -429,7 +429,7 @@ grant insert (user_id, match_id) on table public.favorite_matches to authenticat
 grant select on table public.predictions, public.transfer_impact_analyses
 to anon, authenticated;
 
--- Do not expose the expert's internal Auth profile id to public clients.
+-- Ne pas exposer aux clients publics l'identifiant Auth interne de l'expert.
 grant select (id, display_name, bio, avatar_url, is_active, created_at)
   on table public.experts to anon, authenticated;
 grant select on table public.expert_picks to anon, authenticated;
@@ -524,8 +524,8 @@ create policy published_expert_picks_public_read on public.expert_picks
     )
   );
 
--- Performance is derived from settled picks, so it cannot be edited out of
--- sync with the public pick history. security_invoker preserves the RLS above.
+-- Les performances sont calculées à partir des pronostics réglés : elles ne peuvent donc
+-- pas être modifiées indépendamment de l'historique public. security_invoker conserve la RLS ci-dessus.
 create view public.expert_performance
 with (security_invoker = true)
 as

@@ -1,38 +1,38 @@
 name: foo_transfert
 description: "Application multiplateforme de statistiques football et suivi des transferts."
-# The following line prevents the package from being accidentally published to
-# pub.dev using `flutter pub publish`. This is preferred for private packages.
+# La ligne suivante empêche de publier accidentellement le paquet sur pub.dev
+# avec `flutter pub publish`. Elle est recommandée pour les paquets privés.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 
-# The following defines the version and build number for your application.
-# A version number is three numbers separated by dots, like 1.2.43
-# followed by an optional build number separated by a +.
-# Both the version and the builder number may be overridden in flutter
-# build by specifying --build-name and --build-number, respectively.
-# In Android, build-name is used as versionName while build-number used as versionCode.
-# Read more about Android versioning at https://developer.android.com/studio/publish/versioning
-# In iOS, build-name is used as CFBundleShortVersionString while build-number is used as CFBundleVersion.
-# Read more about iOS versioning at
+# Les lignes suivantes définissent la version et le numéro de compilation de
+# l'application. Une version comporte trois nombres séparés par des points,
+# par exemple 1.2.43, éventuellement suivis d'un numéro de compilation après +.
+# Vous pouvez remplacer ces valeurs lors de `flutter build` avec les options
+# --build-name et --build-number.
+# Sur Android, le nom devient versionName et le numéro devient versionCode.
+# En savoir plus : https://developer.android.com/studio/publish/versioning
+# Sur iOS, le nom devient CFBundleShortVersionString et le numéro devient
+# CFBundleVersion. Documentation :
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
-# In Windows, build-name is used as the major, minor, and patch parts
-# of the product and file versions while build-number is used as the build suffix.
+# Sur Windows, le nom de compilation fournit les éléments majeur, mineur et
+# correctif des versions produit et fichier ; le numéro de compilation en est le suffixe.
 version: 1.0.0+1
 
 environment:
   sdk: ^3.11.0
 
-# Dependencies specify other packages that your package needs in order to work.
-# To automatically upgrade your package dependencies to the latest versions
-# consider running `flutter pub upgrade --major-versions`. Alternatively,
-# dependencies can be manually updated by changing the version numbers below to
-# the latest version available on pub.dev. To see which dependencies have newer
-# versions available, run `flutter pub outdated`.
+# Les dépendances désignent les autres paquets nécessaires au fonctionnement du
+# projet. Pour les mettre à niveau automatiquement vers les versions les plus
+# récentes, exécutez `flutter pub upgrade --major-versions`. Vous pouvez aussi
+# modifier manuellement les numéros de version ci-dessous selon les versions
+# disponibles sur pub.dev. Pour consulter les mises à jour possibles, exécutez
+# `flutter pub outdated`.
 dependencies:
   flutter:
     sdk: flutter
 
-  # The following adds the Cupertino Icons font to your application.
-  # Use with the CupertinoIcons class for iOS style icons.
+  # Ajoute la police Cupertino Icons à l'application, à utiliser avec la classe
+  # CupertinoIcons pour les icônes de style iOS.
   cupertino_icons: ^1.0.8
   supabase_flutter: ^2.18.6
 
@@ -40,41 +40,40 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
 
-  # The "flutter_lints" package below contains a set of recommended lints to
-  # encourage good coding practices. The lint set provided by the package is
-  # activated in the `analysis_options.yaml` file located at the root of your
-  # package. See that file for information about deactivating specific lint
-  # rules and activating additional ones.
+  # Le paquet « flutter_lints » fournit des règles de style recommandées pour
+  # encourager de bonnes pratiques. Elles sont activées dans le fichier
+  # `analysis_options.yaml` à la racine du paquet. Consultez ce fichier pour
+  # désactiver des règles précises ou en activer d'autres.
   flutter_lints: ^6.0.0
   http: ^1.7.0
 
-# For information on the generic Dart part of this file, see the
-# following page: https://dart.dev/tools/pub/pubspec
+# Informations sur la partie générale de ce fichier Dart :
+# https://dart.dev/tools/pub/pubspec
 
-# The following section is specific to Flutter packages.
+# La section suivante est propre aux paquets Flutter.
 flutter:
 
-  # The following line ensures that the Material Icons font is
-  # included with your application, so that you can use the icons in
-  # the material Icons class.
+  # Inclut la police Material Icons dans l'application afin de pouvoir utiliser
+  # les icônes de la classe Material Icons.
   uses-material-design: true
 
-  # To add assets to your application, add an assets section, like this:
+  # Pour ajouter des ressources à l'application, ajoutez une section assets,
+  # par exemple :
   # assets:
   #   - images/a_dot_burr.jpeg
   #   - images/a_dot_ham.jpeg
 
-  # An image asset can refer to one or more resolution-specific "variants", see
+  # Une ressource image peut référencer une ou plusieurs variantes adaptées à
+  # la résolution. Voir :
   # https://flutter.dev/to/resolution-aware-images
 
-  # For details regarding adding assets from package dependencies, see
+  # Pour en savoir plus sur les ressources fournies par les dépendances, consultez
   # https://flutter.dev/to/asset-from-package
 
-  # To add custom fonts to your application, add a fonts section here,
-  # in this "flutter" section. Each entry in this list should have a
-  # "family" key with the font family name, and a "fonts" key with a
-  # list giving the asset and other descriptors for the font. For
-  # example:
+  # Pour ajouter des polices personnalisées, ajoutez une section fonts dans
+  # cette section flutter. Chaque entrée doit contenir une clé « family » avec
+  # le nom de la famille et une clé « fonts » décrivant la ressource et ses
+  # propriétés. Exemple :
   # fonts:
   #   - family: Schyler
   #     fonts:
@@ -87,5 +86,5 @@ flutter:
   #       - asset: fonts/TrajanPro_Bold.ttf
   #         weight: 700
   #
-  # For details regarding fonts from package dependencies,
-  # see https://flutter.dev/to/font-from-package
+  # Pour en savoir plus sur les polices fournies par les dépendances :
+  # https://flutter.dev/to/font-from-package

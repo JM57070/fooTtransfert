@@ -1,4 +1,4 @@
--- Run once in the Supabase SQL Editor after the migration and function deploy.
+-- À exécuter une fois dans l'éditeur SQL Supabase après la migration et le déploiement de la fonction.
 select net.http_post(
   url := (
     select decrypted_secret

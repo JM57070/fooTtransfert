@@ -1,6 +1,6 @@
--- Run once in the Supabase SQL Editor to refresh today's match statuses and scores.
--- Costs at least 1 Highlightly /matches request (more if the day is paginated).
--- After the run, verify with:
+-- À exécuter une fois dans l'éditeur SQL Supabase pour actualiser les statuts et scores du jour.
+-- Coûte au moins une requête Highlightly /matches (davantage si les résultats sont paginés).
+-- Après l'exécution, vérifiez le résultat avec :
 --   select id, kickoff_at, status, home_score, away_score
 --   from public.matches
 --   where kickoff_at >= date_trunc('day', now() at time zone 'Europe/Paris') at time zone 'Europe/Paris'

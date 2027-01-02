@@ -1,7 +1,7 @@
--- Run once in the Supabase SQL Editor after deploying highlightly-sync.
--- Refreshes today's match states and scores every 15 minutes from 12:00 to 23:45 UTC
--- (48 runs/day, at least 48 Highlightly requests/day, more if the day is paginated).
--- Remove this job with: select cron.unschedule('highlightly-live-refresh');
+-- À exécuter une fois dans l'éditeur SQL Supabase après le déploiement de highlightly-sync.
+-- Actualise les statuts et scores du jour toutes les 15 minutes, de 12 h 00 à 23 h 45 UTC
+-- (48 exécutions par jour, au moins 48 requêtes Highlightly, davantage si la journée est paginée).
+-- Supprimez cette tâche avec : select cron.unschedule('highlightly-live-refresh');
 select cron.schedule(
   'highlightly-live-refresh',
   '*/15 12-23 * * *',

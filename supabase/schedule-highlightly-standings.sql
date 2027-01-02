@@ -1,5 +1,5 @@
--- Run once in the Supabase SQL Editor after deploying highlightly-sync.
--- Refreshes standings once daily at 05:20 Europe/Paris during winter.
+-- À exécuter une fois dans l'éditeur SQL Supabase après le déploiement de highlightly-sync.
+-- Actualise le classement chaque jour à 5 h 20, heure de Paris en hiver.
 select cron.schedule(
   'highlightly-standings-europe',
   '20 4 * * *',

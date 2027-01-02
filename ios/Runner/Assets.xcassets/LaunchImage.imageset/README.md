@@ -1,5 +1,7 @@
-# Launch Screen Assets
+# Ressources de l'écran de lancement
 
-You can customize the launch screen with your own desired assets by replacing the image files in this directory.
+Personnalisez l'écran de lancement en remplaçant les images de ce dossier par celles de votre choix.
 
-You can also do it by opening your Flutter project's Xcode project with `open ios/Runner.xcworkspace`, selecting `Runner/Assets.xcassets` in the Project Navigator and dropping in the desired images.
+Vous pouvez également ouvrir le projet Xcode de Flutter avec
+`open ios/Runner.xcworkspace`, sélectionner `Runner/Assets.xcassets` dans le
+navigateur de projet, puis y déposer les images souhaitées.

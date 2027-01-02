@@ -1,7 +1,7 @@
 plugins {
     id("com.android.application")
     id("kotlin-android")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    // Le greffon Gradle Flutter doit être appliqué après ceux d'Android et de Kotlin.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
@@ -20,10 +20,11 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
+        // TODO: Définir un identifiant d'application unique
+        // (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.example.foo_transfert"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
+        // Vous pouvez modifier ces valeurs selon les besoins de l'application.
+        // Pour en savoir plus : https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
@@ -32,8 +33,8 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
+            // TODO: Ajouter votre propre configuration de signature pour la version de production.
+            // Les clés de débogage sont utilisées pour permettre `flutter run --release`.
             signingConfig = signingConfigs.getByName("debug")
         }
     }

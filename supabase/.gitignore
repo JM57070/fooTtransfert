@@ -1,8 +1,8 @@
-# Supabase
+# Fichiers Supabase
 .branches
 .temp
 
-# dotenvx
+# Fichiers dotenvx
 .env.keys
 .env.local
 .env.*.local

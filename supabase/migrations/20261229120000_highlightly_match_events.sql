@@ -1,6 +1,6 @@
--- Highlightly match events. Match, team and player statistics already live in
--- the initial schema; this table preserves the provider event payload as well
--- as its fields used for display and joins.
+-- Événements de match Highlightly. Les statistiques des matchs, des équipes et
+-- des joueurs existent déjà dans le schéma initial ; cette table conserve les
+-- événements bruts du fournisseur ainsi que les champs d'affichage et de jointure.
 create table public.match_events (
   id uuid primary key default gen_random_uuid(),
   match_id uuid not null references public.matches(id) on delete cascade,

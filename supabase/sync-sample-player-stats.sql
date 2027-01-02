@@ -1,4 +1,4 @@
--- One-time refresh of Crystal Palace - Arsenal, including its player box score.
+-- Actualisation ponctuelle de Crystal Palace - Arsenal, y compris sa feuille de match joueurs.
 select net.http_post(
   url := (
     select decrypted_secret

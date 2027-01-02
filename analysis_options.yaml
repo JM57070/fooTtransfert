@@ -1,12 +1,12 @@
-# This file configures the analyzer, which statically analyzes Dart code to
-# check for errors, warnings, and lints.
+# Ce fichier configure l'analyseur, qui examine statiquement le code Dart pour
+# détecter les erreurs, avertissements et problèmes de style.
 #
-# The issues identified by the analyzer are surfaced in the UI of Dart-enabled
-# IDEs (https://dart.dev/tools#ides-and-editors). The analyzer can also be
-# invoked from the command line by running `flutter analyze`.
+# Les problèmes détectés par l'analyseur apparaissent dans l'interface des IDE
+# compatibles avec Dart (https://dart.dev/tools#ides-and-editors). Vous pouvez
+# aussi lancer l'analyseur en exécutant `flutter analyze`.
 
-# The following line activates a set of recommended lints for Flutter apps,
-# packages, and plugins designed to encourage good coding practices.
+# La ligne suivante active un ensemble de règles de style recommandées pour les
+# applications, paquets et extensions Flutter, afin d'encourager de bonnes pratiques.
 analyzer:
   exclude:
     - build/**
@@ -16,19 +16,18 @@ analyzer:
 include: package:flutter_lints/flutter.yaml
 
 linter:
-  # The lint rules applied to this project can be customized in the
-  # section below to disable rules from the `package:flutter_lints/flutter.yaml`
-  # included above or to enable additional rules. A list of all available lints
-  # and their documentation is published at https://dart.dev/lints.
+  # Personnalisez les règles de style appliquées à ce projet dans la section
+  # ci-dessous : désactivez des règles définies dans le fichier
+  # `package:flutter_lints/flutter.yaml` inclus plus haut ou ajoutez-en.
+  # La liste des règles et leur documentation sont sur https://dart.dev/lints.
   #
-  # Instead of disabling a lint rule for the entire project in the
-  # section below, it can also be suppressed for a single line of code
-  # or a specific dart file by using the `// ignore: name_of_lint` and
-  # `// ignore_for_file: name_of_lint` syntax on the line or in the file
-  # producing the lint.
+  # Au lieu de désactiver une règle pour tout le projet ci-dessous, vous pouvez
+  # la désactiver sur une seule ligne ou dans un fichier Dart précis avec les
+  # syntaxes `// ignore: nom_de_regle` et `// ignore_for_file: nom_de_regle`,
+  # à l'endroit où le problème est signalé.
   rules:
-    # avoid_print: false  # Uncomment to disable the `avoid_print` rule
-    # prefer_single_quotes: true  # Uncomment to enable the `prefer_single_quotes` rule
+    # avoid_print: false  # Décommentez pour désactiver la règle `avoid_print`.
+    # prefer_single_quotes: true  # Décommentez pour activer `prefer_single_quotes`.
 
-# Additional information about this file can be found at
+# Informations complémentaires sur ce fichier :
 # https://dart.dev/guides/language/analysis-options

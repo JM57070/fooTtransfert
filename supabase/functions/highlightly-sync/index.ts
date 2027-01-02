@@ -10,18 +10,18 @@ const EUROPEAN_COUNTRY_CODES = new Set([
   "GB-NIR", "GB-SCO", "GB-WAL",
 ]);
 const UEFA_INTERNATIONAL_LEAGUES = new Set([
-  2486, // UEFA Champions League
-  3337, // UEFA Europa League
-  5039, // UEFA Nations League
-  12698, // UEFA Youth League
-  33122, // UEFA U21 Championship
-  420327, // UEFA U19 Championship
-  452665, // UEFA Super Cup
-  722432, // UEFA Europa Conference League
-  724134, // UEFA U21 Championship - Qualification
-  754770, // UEFA U17 Championship - Qualification
-  760727, // UEFA U19 Championship - Qualification
-  784555, // UEFA U17 Championship
+  2486, // Ligue des champions de l'UEFA
+  3337, // Ligue Europa de l'UEFA
+  5039, // Ligue des nations de l'UEFA
+  12698, // Ligue de la jeunesse de l'UEFA
+  33122, // Championnat U21 de l'UEFA
+  420327, // Championnat U19 de l'UEFA
+  452665, // Supercoupe de l'UEFA
+  722432, // Ligue Europa Conférence de l'UEFA
+  724134, // Qualifications du Championnat U21 de l'UEFA
+  754770, // Qualifications du Championnat U17 de l'UEFA
+  760727, // Qualifications du Championnat U19 de l'UEFA
+  784555, // Championnat U17 de l'UEFA
 ]);
 const MAX_MATCH_IDS_PER_CALL = 20;
 const MAX_UPCOMING_DAYS = 7;

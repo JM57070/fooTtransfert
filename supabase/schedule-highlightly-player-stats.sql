@@ -1,6 +1,6 @@
--- Run once in Supabase SQL Editor after deploying highlightly-sync and applying
--- the player_match_stats.team_id migration.
--- Backfills at most five finished matches per day (up to ten Highlightly calls).
+-- À exécuter une fois dans l'éditeur SQL Supabase après le déploiement de highlightly-sync
+-- et l'application de la migration player_match_stats.team_id.
+-- Récupère au plus cinq matchs terminés par jour (jusqu'à dix appels Highlightly).
 select cron.schedule(
   'highlightly-player-stats-backfill',
   '40 5 * * *',
