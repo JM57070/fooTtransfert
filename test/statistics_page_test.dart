@@ -56,7 +56,44 @@ void main() {
                     'raw_stats': {'Corner kicks': 3},
                   },
                 ],
-                'player_stats': [],
+                'player_stats': [
+                  {
+                    'player_id': 'player-1',
+                    'team_id': 'team-1',
+                    'goals': 1,
+                    'assists': 0,
+                    'minutes_played': 90,
+                    'raw_stats': {},
+                    'player': {
+                      'full_name': 'Scorer One',
+                      'position': 'Forward',
+                    },
+                  },
+                  {
+                    'player_id': 'player-2',
+                    'team_id': 'team-1',
+                    'goals': 0,
+                    'assists': 1,
+                    'minutes_played': 90,
+                    'raw_stats': {},
+                    'player': {
+                      'full_name': 'Assister One',
+                      'position': 'Midfielder',
+                    },
+                  },
+                  {
+                    'player_id': 'player-3',
+                    'team_id': 'team-1',
+                    'goals': 0,
+                    'assists': 0,
+                    'minutes_played': 90,
+                    'raw_stats': {},
+                    'player': {
+                      'full_name': 'Third Candidate',
+                      'position': 'Forward',
+                    },
+                  },
+                ],
               },
             ]),
             200,
@@ -120,6 +157,7 @@ void main() {
     expect(find.text('2/1'), findsOneWidget);
     expect(find.text('Corner kicks'), findsOneWidget);
     expect(find.text('5.0'), findsOneWidget);
+    expect(find.text('Third Candidate'), findsNWidgets(2));
 
     final standingsPosition = tester.getTopLeft(
       find.text('Classement général · Ligue test'),

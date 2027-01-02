@@ -245,20 +245,34 @@ class _StatisticsPageState extends State<StatisticsPage> {
               entry.value.saves > 0,
         )
         .toList();
-    final topScorers =
-        seasonPlayers.where((entry) => entry.value.goals > 0).toList()
-          ..sort((a, b) {
-            final goalCompare = b.value.goals.compareTo(a.value.goals);
-            if (goalCompare != 0) return goalCompare;
-            return b.value.assists.compareTo(a.value.assists);
-          });
-    final topAssisters =
-        seasonPlayers.where((entry) => entry.value.assists > 0).toList()
-          ..sort((a, b) {
-            final assistCompare = b.value.assists.compareTo(a.value.assists);
-            if (assistCompare != 0) return assistCompare;
-            return b.value.goals.compareTo(a.value.goals);
-          });
+    final scorerCandidates = seasonPlayers.toList()
+      ..sort((a, b) {
+        final goalCompare = b.value.goals.compareTo(a.value.goals);
+        if (goalCompare != 0) return goalCompare;
+        final assistCompare = b.value.assists.compareTo(a.value.assists);
+        if (assistCompare != 0) return assistCompare;
+        return b.value.minutes.compareTo(a.value.minutes);
+      });
+    final positiveScorers = scorerCandidates
+        .where((entry) => entry.value.goals > 0)
+        .toList();
+    final topScorers = positiveScorers.length >= 3
+        ? positiveScorers
+        : scorerCandidates.take(3).toList();
+    final assisterCandidates = seasonPlayers.toList()
+      ..sort((a, b) {
+        final assistCompare = b.value.assists.compareTo(a.value.assists);
+        if (assistCompare != 0) return assistCompare;
+        final goalCompare = b.value.goals.compareTo(a.value.goals);
+        if (goalCompare != 0) return goalCompare;
+        return b.value.minutes.compareTo(a.value.minutes);
+      });
+    final positiveAssisters = assisterCandidates
+        .where((entry) => entry.value.assists > 0)
+        .toList();
+    final topAssisters = positiveAssisters.length >= 3
+        ? positiveAssisters
+        : assisterCandidates.take(3).toList();
     final topGoalkeepers =
         seasonPlayers
             .where(

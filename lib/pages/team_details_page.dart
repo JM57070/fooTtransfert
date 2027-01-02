@@ -298,28 +298,50 @@ class _TeamDetailsPageState extends State<TeamDetailsPage> {
       playerRows.where(rowInScope).toList(),
       widget.teamId,
     );
-    final topScorers =
+    final scorerCandidates =
         playerTotals.values
-            .where((player) => (player['goals'] as int) > 0)
+            .where((player) => (player['appearances'] as int) > 0)
             .toList()
           ..sort((a, b) {
             final goalOrder = (b['goals'] as int).compareTo(a['goals'] as int);
-            return goalOrder != 0
-                ? goalOrder
-                : (b['assists'] as int).compareTo(a['assists'] as int);
-          });
-    final topAssisters =
-        playerTotals.values
-            .where((player) => (player['assists'] as int) > 0)
-            .toList()
-          ..sort((a, b) {
+            if (goalOrder != 0) return goalOrder;
             final assistOrder = (b['assists'] as int).compareTo(
               a['assists'] as int,
             );
             return assistOrder != 0
                 ? assistOrder
-                : (b['goals'] as int).compareTo(a['goals'] as int);
+                : (b['minutes'] as int).compareTo(a['minutes'] as int);
           });
+    final positiveScorers = scorerCandidates
+        .where((player) => (player['goals'] as int) > 0)
+        .toList();
+    final topScorers = (positiveScorers.length >= 3
+            ? positiveScorers
+            : scorerCandidates)
+        .take(3)
+        .toList();
+    final assisterCandidates =
+        playerTotals.values
+            .where((player) => (player['appearances'] as int) > 0)
+            .toList()
+          ..sort((a, b) {
+            final assistOrder = (b['assists'] as int).compareTo(
+              a['assists'] as int,
+            );
+            if (assistOrder != 0) return assistOrder;
+            final goalOrder = (b['goals'] as int).compareTo(a['goals'] as int);
+            return goalOrder != 0
+                ? goalOrder
+                : (b['minutes'] as int).compareTo(a['minutes'] as int);
+          });
+    final positiveAssisters = assisterCandidates
+        .where((player) => (player['assists'] as int) > 0)
+        .toList();
+    final topAssisters = (positiveAssisters.length >= 3
+            ? positiveAssisters
+            : assisterCandidates)
+        .take(3)
+        .toList();
     final rosterByPosition = <String, List<Map<String, dynamic>>>{
       'Gardiens': [],
       'Défenseurs': [],
